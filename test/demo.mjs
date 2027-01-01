@@ -2,7 +2,9 @@
 import { serve } from "@hono/node-server";
 import { setSetting } from "../dist/db.js";
 import { KEY, site } from "./helpers.mjs";
-const { db, app } = site({ publicUrl: "http://localhost:8099", discord: { clientId: "demo", clientSecret: "demo" }, botToken: "demo", ownerDiscordId: "100000000000000009" });
+// DISCORD=1 shows it with Discord turned on.
+const extra = process.env.DISCORD ? { discord: { clientId: "demo", clientSecret: "demo" }, botToken: "demo", ownerDiscordId: "100000000000000009" } : {};
+const { db, app } = site({ publicUrl: "http://localhost:8099", ...extra });
 const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const driver = db.prepare("INSERT INTO members (name, phone, email, forum, sd_role, joined_at) VALUES (?,?,?,?,?,'x')");
 driver.run("Dale Hutchins", "5550101", "dale@example.com", "Player1", "owner");

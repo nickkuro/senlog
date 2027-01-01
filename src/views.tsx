@@ -49,24 +49,17 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
 
 const Problem: FC<{ text: string | null }> = ({ text }) => (text ? <div class="flash bad" role="alert">{text}</div> : null);
 
-export const SignIn: FC<{ shell: Shell; problem: string | null; discord: boolean }> = ({ shell, problem, discord }) => {
-  const key = (
-    <form class="stack" method="post" action="/owner">
-      <label class="f">Key<input type="password" name="key" required autocomplete="current-password" /></label>
-      <div><button class={`btn${discord ? "" : " primary"}`}>Sign in</button></div>
-    </form>
-  );
-  return (
-    <Page shell={shell} title="Sign in">
-      <div class="narrow"><h1>Sign in</h1><Problem text={problem} />
-        {discord ? <>
-          <section class="card"><p>See your tow reports, or ask for maintenance or insurance on a vehicle.</p><a class="btn primary" href="/auth/discord">Sign in with Discord</a></section>
-          <details class="card" open={Boolean(problem)}><summary>Use the manager key</summary>{key}</details>
-        </> : <div class="card">{key}</div>}
-      </div>
-    </Page>
-  );
-};
+export const SignIn: FC<{ shell: Shell; problem: string | null; discord: boolean }> = ({ shell, problem, discord }) => (
+  <Page shell={shell} title="Sign in">
+    <div class="narrow"><h1>Sign in</h1><Problem text={problem} />
+      <form class="card stack" method="post" action="/owner">
+        <label class="f">Your code or key<input type="password" name="key" required autocomplete="current-password" /></label>
+        <div><button class="btn primary">Sign in</button></div>
+      </form>
+      {discord ? <p class="or">Or <a href="/auth/discord">sign in with Discord</a></p> : <p class="or muted">No code? Ask a manager for one.</p>}
+    </div>
+  </Page>
+);
 
 export const Message: FC<{ shell: Shell; title: string; text: string }> = ({ shell, title, text }) => (
   <Page shell={shell} title={title}><h1>{title}</h1><p>{text}</p><a class="btn" href="/">Back to the start</a></Page>
@@ -82,16 +75,16 @@ const Post: FC<PropsWithChildren<{ id: string; title: string; post: Filled; note
   </article>
 );
 
-/** Only somebody with a linked Discord can open what's sent back to them. */
-const SendBack: FC<{ job: Partial<Job>; discord: boolean }> = ({ job, discord }) => !discord || !job.id ? null : job.discord_id ? (
+/** Only somebody who can sign in can open what's sent back to them. */
+const SendBack: FC<{ job: Partial<Job> }> = ({ job }) => !job.id ? null : job.can_open ? (
   <details class="back"><summary>Send back for edits</summary>
     <form class="stack" method="post" action={`/tows/${job.id}/back`}>
       <label class="f">What needs fixing?<textarea class="note" name="note" required maxlength={500} /></label>
       <div><button class="btn small">Send it to {job.member_name}</button></div>
     </form></details>
-) : <p class="muted back">To send this back for edits, <a href="/drivers">link {job.member_name ?? "a driver"} to Discord</a>.</p>;
+) : <p class="muted back">To send this back for edits, <a href="/drivers">give {job.member_name ?? "a driver"} a sign-in code</a>.</p>;
 
-export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: Filled }[]; back: Job[]; posted: Job[]; total: number; unpaid: number; drivers: number; discord: boolean }> = ({ shell, topic, waiting, back, discord, posted, total, unpaid, drivers }) => (
+export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: Filled }[]; back: Job[]; posted: Job[]; total: number; unpaid: number; drivers: number }> = ({ shell, topic, waiting, back, posted, total, unpaid, drivers }) => (
   <Page shell={shell} title="Tow reports">
     <div class="head">
       <div><h1>Tow reports</h1><p class="muted num">{waiting.length} to post, {back.length ? `${back.length} sent back, ` : ""}{money(unpaid)} not paid yet</p></div>
@@ -100,7 +93,7 @@ export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: 
     {drivers ? null : <p class="empty">Start by <a href="/drivers">adding your drivers</a>.</p>}
     {waiting.length ? <section><h2>To post</h2>
       {waiting.map(({ job, post }) => (
-        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} discord={discord} />}
+        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} />}
           note={job.review === "fixed" ? `${job.member_name} fixed this. You asked: ${job.review_note}` : undefined}>
           <form method="post" action={`/tows/${job.id}/posted`}><button class="btn small">Mark posted</button></form><a href={`/tows/${job.id}`}>Edit</a>
         </Post>
@@ -124,7 +117,7 @@ export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: 
 
 export interface Used { places: string[]; yards: string[]; services: string[]; deputies: string[] }
 const List: FC<{ id: string; of: string[] }> = ({ id, of }) => <datalist id={id}>{of.map((value) => <option value={value} />)}</datalist>;
-export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; rates: TowRates; used: Used; problem: string | null; discord: boolean; mine?: boolean }> = ({ shell, job, drivers, rates, used, problem, discord, mine }) => (
+export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; rates: TowRates; used: Used; problem: string | null; mine?: boolean }> = ({ shell, job, drivers, rates, used, problem, mine }) => (
   <Page shell={shell} title={job.id ? "Edit report" : "New report"}>
     <div class="narrow">
       <h1>{mine ? "Fix this report" : job.id ? "Edit report" : "New report"}</h1><Problem text={problem} />
@@ -147,7 +140,7 @@ export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; r
           {job.posted ? <button class="btn small" formaction={`/tows/${job.id}/posted`} formnovalidate>Not posted after all</button> : null}
           <button class="btn small danger" formaction={`/tows/${job.id}/delete`} formnovalidate data-confirm="Press again to delete">Delete</button></div> : null}</div>
       </form>
-      {mine || job.review === "sent" ? null : <SendBack job={job} discord={discord} />}
+      {mine || job.review === "sent" ? null : <SendBack job={job} />}
     </div>
   </Page>
 );
@@ -172,7 +165,7 @@ export const Vehicles: FC<{ shell: Shell; people: Driver[]; open: VehicleRequest
     <li><span><strong>{request.vehicle}</strong>{request.plate ? <span class="num">, {request.plate}</span> : null}
       <span class="sub">{KINDS[request.kind]}, {manager || people.length > 1 ? `${request.member_name}, ` : ""}{day(request.created_at.slice(0, 10))}</span>
       {request.note ? <span class="sub note">{request.note}</span> : null}
-      {manager && !request.done && !request.message_id ? <span class="sub">Not posted in Discord</span> : null}</span>
+      {canPost && manager && !request.done && !request.message_id ? <span class="sub">Not posted in Discord</span> : null}</span>
       {manager ? <div class="row">{canPost && !request.done && !request.message_id ? <form method="post" action={`/vehicles/${request.id}/post`}><button class="btn small">Post it</button></form> : null}
         <form method="post" action={`/vehicles/${request.id}/done`}><button class={`btn small${request.done ? "" : " primary"}`}>{request.done ? "Reopen" : "Mark done"}</button></form></div>
         : <span class={`tag ${request.done ? "ok" : ""}`}>{request.done ? "Done" : "Waiting"}</span>}</li>
@@ -229,10 +222,11 @@ export const Billing: FC<{ shell: Shell; period: Period; bill: Filled; unpaid: n
 
 const ROLES = { owner: "Registered owner", manager: "Manager", employee: "Employee", "": "Not on it" };
 export interface Account { id: string; name: string }
-export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[]; discord: boolean }> = ({ shell, drivers, accounts, discord }) => (
+export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[]; discord: boolean; fresh: { name: string; code: string } | null }> = ({ shell, drivers, accounts, discord, fresh }) => (
   <Page shell={shell} title="Drivers">
     <div class="head"><div><h1>Drivers</h1><p class="muted">These details go in the tow log's first post.</p></div></div>
-    {discord ? null : <p class="gap">Discord sign-in is off.{shell.viewer!.settings ? <> <a href="/settings">How to turn it on</a></> : null}</p>}
+    {fresh ? <section class="card code"><div class="row spread"><h2>{fresh.name}'s code</h2><button class="btn small primary" type="button" data-copy="#code" hidden>Copy</button></div>
+      <p class="num" id="code">{fresh.code}</p><p class="flat muted">Send it to them now. You won't see it again, but you can always make a new one.</p></section> : null}
     {(() => { const strangers = accounts.filter((account) => !drivers.some((driver) => driver.discord_id === account.id)); return strangers.length ? <section><h2>Signed in, not linked yet</h2>
       <ul class="card list">{strangers.map((account) => <li><span><strong>{account.name}</strong><span class="sub num">{account.id}</span></span>
         <form class="row" method="post" action="/drivers/link"><input type="hidden" name="discord_id" value={account.id} /><select name="member" required aria-label={`Who ${account.name} plays`}><option value="">Pick a character</option>{drivers.filter((driver) => !driver.discord_id).map((driver) => <option value={String(driver.id)}>{driver.name}</option>)}</select><button class="btn small primary">Link</button></form></li>)}</ul></section> : null; })()}
@@ -245,10 +239,13 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[];
             <label class="f">Phone<input name="phone" maxlength={20} value={driver?.phone} /></label>
             <label class="f">Email<input name="email" maxlength={80} value={driver?.email} /></label>
             <label class="f">(( SD forum account ))<input name="forum" maxlength={60} value={driver?.forum} /></label>
-            <label class="f">(( Discord user ID ))<input name="discord_id" inputmode="numeric" maxlength={20} value={driver?.discord_id} placeholder="Links their sign-in" /></label>
+            {discord ? <label class="f">(( Discord user ID ))<input name="discord_id" inputmode="numeric" maxlength={20} value={driver?.discord_id} placeholder="Links their sign-in" /></label> : <input type="hidden" name="discord_id" value={driver?.discord_id} />}
             <label class="f">On the SD paperwork<select name="sd_role">{Object.entries(ROLES).map(([key, label]) => <option value={key} selected={(driver?.sd_role ?? "employee") === key}>{label}</option>)}</select></label>
           </div>
-          {driver ? <div class="row end">{driver.discord_id ? <span class="muted linked">Linked to {accounts.find((account) => account.id === driver.discord_id)?.name ?? "a Discord that hasn't signed in yet"}</span> : null}<button class="btn small danger" formaction={`/drivers/${driver.id}/remove`} formnovalidate data-confirm="Press again to remove">Remove</button></div> : null}
+          {driver ? <div class="row end"><span class="muted linked">{[driver.login_code ? "Has a sign-in code" : "", discord && driver.discord_id ? `Linked to ${accounts.find((account) => account.id === driver.discord_id)?.name ?? "a Discord that hasn't signed in yet"}` : ""].filter(Boolean).join(". ") || "Can't sign in yet"}</span>
+            <button class="btn small" formaction={`/drivers/${driver.id}/code`} formnovalidate data-confirm={driver.login_code ? "Press again to replace it" : undefined}>{driver.login_code ? "New code" : "Make a sign-in code"}</button>
+            {driver.login_code ? <button class="btn small" formaction={`/drivers/${driver.id}/uncode`} formnovalidate data-confirm="Press again to turn it off">Turn code off</button> : null}
+            <button class="btn small danger" formaction={`/drivers/${driver.id}/remove`} formnovalidate data-confirm="Press again to remove">Remove</button></div> : null}
         </fieldset>
       ))}
       <button class="btn primary">Save drivers</button>
@@ -261,16 +258,18 @@ export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; te
   return (
     <Page shell={shell} title="Settings">
       <h1>Settings</h1>
-      {locked ? null : <p class="gap">Anybody with the manager key can open this page. Set OWNER_DISCORD_ID to your Discord user ID where the site runs, and only you can.</p>}
       <form class="card stack" method="post" action="/settings">
         <div class="fields"><Rate name="tow_base" label="Base rate ($)" /><Rate name="tow_city" label="City callout ($)" /><Rate name="tow_recovery" label="Off-road recovery ($)" /><Rate name="tow_cap" label="Most a call can bill ($)" /></div>
-        <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label>
-          <label class="f">Channel for vehicle requests<input name="channel_id" maxlength={200} value={values.channel_id} placeholder="Channel link or ID" /></label></div>
-        <div class="fields"><label class="f">Discord role that can sign in<input name="role_signin" required maxlength={200} value={values.role_signin} /></label><label class="f">Discord role asked to add themselves as drivers<input name="role_tow" maxlength={200} value={values.role_tow} /></label></div>
+        <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label></div>
+        {discord || bot ? <div class="fields"><label class="f">Channel for vehicle requests<input name="channel_id" maxlength={200} value={values.channel_id} placeholder="Channel link or ID" /></label>
+          <label class="f">Discord role that can sign in<input name="role_signin" required maxlength={200} value={values.role_signin} /></label><label class="f">Discord role asked to add themselves as drivers<input name="role_tow" maxlength={200} value={values.role_tow} /></label></div> : <>{(["channel_id", "role_signin", "role_tow"] as const).map((name) => <input type="hidden" name={name} value={values[name]} />)}</>}
         <div><button class="btn primary">Save</button></div>
       </form>
-      <section class="card"><h2>Discord</h2>{roleProblem ? <p class="gap">{roleProblem}</p> : null}{discord ? <p>Sign-in is on.</p> : <p>Sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}
-        <p class="flat">{bot ? "The bot is set up." : "The bot is off. Copy its token from the same app, and set DISCORD_BOT_TOKEN where the site runs."}{invite ? <> <a href={invite} target="_blank" rel="noreferrer">Add the bot to your server</a></> : null}</p></section>
+      <details class="card" open={Boolean(roleProblem)}><summary>Discord (optional)</summary>
+        {roleProblem ? <p class="gap">{roleProblem}</p> : null}
+        <p>{discord ? "Drivers can sign in with Discord, or with a code from you." : <>Drivers sign in with a code from you. To let them use Discord too, make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</>}</p>
+        <p>{bot ? "The bot is set up." : "Vehicle requests stay on the site. To have a bot post them in a channel too, set DISCORD_BOT_TOKEN."}{invite ? <> <a href={invite} target="_blank" rel="noreferrer">Add the bot to your server</a></> : null}</p>
+        <p class="flat">{locked ? "Only your Discord account can open Settings." : "Anybody with the manager key can open Settings. To lock it to your Discord account, set OWNER_DISCORD_ID."}</p></details>
       <section><h2>Post formats</h2><p class="muted">Only touch these if the Sheriff changes the format.</p>
         {templates.map((template) => (
           <details class="card"><summary>{template.name}</summary>

@@ -7,7 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { FC } from "hono/jsx";
 import { LOGO } from "./art.js";
-import { SESSION_DAYS, endSession, readViewer, sameSecret, startSession, type Viewer } from "./auth.js";
+import { SESSION_DAYS, dropCode, endSession, newCode, readViewer, sameSecret, startSession, whoseCode, type DriverLogin, type Viewer } from "./auth.js";
 import type { Config } from "./config.js";
 import { SETTING_DEFAULTS, getSetting, setSetting, type DB, type Driver, type Job, type SettingKey, type VehicleRequest } from "./db.js";
 import * as discord from "./discord.js";
@@ -117,17 +117,19 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     } catch { return "We couldn't check your Discord roles. Try again in a bit, or let a manager know."; }
   };
   const signIn = (c: Ctx, problem: string | null, status: 200 | 400 | 403 | 429 = 200) => page(c, views.SignIn, { problem, discord: Boolean(config.discord) }, status);
-  const open = (c: Ctx, discordId: string | null) => {
+  const open = (c: Ctx, driver: DriverLogin | null) => {
     const old = getCookie(c, COOKIE);
     if (old) endSession(db, old, key);
-    setCookie(c, COOKIE, startSession(db, key, discordId), { ...cookie, maxAge: SESSION_DAYS * 86_400 });
+    setCookie(c, COOKIE, startSession(db, key, driver), { ...cookie, maxAge: SESSION_DAYS * 86_400 });
     return c.redirect("/", 303);
   };
   app.get("/owner", (c) => c.redirect("/", 303));
   app.post("/owner", async (c) => {
     if (tooMany(c)) return signIn(c, "Too many tries. Wait 15 minutes.", 429);
-    if (!sameSecret((await body(c)).key ?? "", key)) return signIn(c, "That's not the key.", 403);
-    return open(c, null);
+    const typed = (await body(c)).key ?? "";
+    if (sameSecret(typed, key)) return open(c, null);
+    const memberId = whoseCode(db, typed);
+    return memberId ? open(c, { memberId }) : signIn(c, "That code doesn't work. Ask a manager for a new one.", 403);
   });
   app.get("/auth/discord", (c) => {
     if (!config.discord) return c.notFound();
@@ -149,7 +151,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     const refused = await turnedAway(user.id);
     if (refused) return signIn(c, refused, 403);
     run("INSERT INTO discord_accounts (id, name, seen_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at", user.id, user.name, new Date().toISOString());
-    return open(c, user.id);
+    return open(c, { discordId: user.id });
   });
   // Nothing past here is for strangers.
   app.use(async (c, next) => {
@@ -168,7 +170,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
 
   // ---- Shared by drivers and managers -----------------------------------
-  const TOWS = "SELECT jobs.*, members.name member_name, members.discord_id FROM jobs LEFT JOIN members ON members.id = jobs.member_id WHERE kind = 'lssd'";
+  const TOWS = `SELECT jobs.*, members.name member_name, (members.login_code <> ''${config.discord ? " OR members.discord_id <> ''" : ""}) can_open FROM jobs LEFT JOIN members ON members.id = jobs.member_id WHERE kind = 'lssd'`;
   const format = (slug: string): string => one<Template>("SELECT * FROM templates WHERE slug = ?", slug)!.body;
   const find = (c: Ctx) => one<Job>(`${TOWS} AND jobs.id = ?`, Number(c.req.param("id")));
   const drivers = (keep: number | null = null) => all<Driver>("SELECT * FROM members WHERE left_at IS NULL OR id = ? ORDER BY name COLLATE NOCASE", keep);
@@ -191,26 +193,26 @@ export function createApp(config: Config, db: DB): Hono<Env> {
 
   // ---- A driver's own reports -------------------------------------------
   /** Looked up on every request, so unlinking somebody shuts them out right away. */
-  const own = (c: Ctx) => all<Driver>("SELECT * FROM members WHERE left_at IS NULL AND discord_id <> '' AND discord_id = ? ORDER BY name", c.get("viewer")!.discordId);
+  const own = (c: Ctx) => all<Driver>("SELECT * FROM members WHERE left_at IS NULL AND (id = ? OR (discord_id <> '' AND discord_id = ?)) ORDER BY name", c.get("viewer")!.memberId, c.get("viewer")!.discordId);
   const ownTow = (c: Ctx): Job | undefined => {
     const job = find(c);
     return job && own(c).some((driver) => driver.id === job.member_id) ? job : undefined;
   };
   const NOBODY: views.Used = { places: [], yards: [], services: [], deputies: [] };
   const fixForm = (c: Ctx, job: Partial<Job>, problem: string | null = null) => page(c, views.TowForm, {
-    job, problem, rates: rates(), drivers: own(c).filter((driver) => driver.id === job.member_id), used: NOBODY, discord: true, mine: true,
+    job, problem, rates: rates(), drivers: own(c).filter((driver) => driver.id === job.member_id), used: NOBODY, mine: true,
   }, problem ? 400 : 200);
   app.get("/mine", async (c) => {
     const characters = own(c), viewer = c.get("viewer")!;
     if (viewer.manager) return c.redirect("/", 303);
-    if (!characters.length && (await roles.standing(viewer.discordId!)).tow) return page(c, views.AddYourself, { values: {}, problem: null });
+    if (!characters.length && viewer.discordId && (await roles.standing(viewer.discordId)).tow) return page(c, views.AddYourself, { values: {}, problem: null });
     if (!characters.length) return page(c, views.NotLinked, { name: one<{ name: string }>("SELECT name FROM discord_accounts WHERE id = ?", viewer.discordId)?.name ?? "somebody" });
     const reports = all<Job>(`${TOWS} AND member_id IN (${characters.map(() => "?").join(",")}) ORDER BY review = 'sent' DESC, day DESC, jobs.id DESC LIMIT 200`, ...characters.map((driver) => driver.id));
     return page(c, views.Mine, { names: characters.map((driver) => driver.name), reports: reports.map((job) => ({ job, post: callPost(job) })) });
   });
   app.post("/mine/join", async (c) => {
     const viewer = c.get("viewer")!, form = await body(c);
-    if (viewer.manager || own(c).length || !(await roles.standing(viewer.discordId!)).tow) return c.redirect("/mine", 303);
+    if (viewer.manager || !viewer.discordId || own(c).length || !(await roles.standing(viewer.discordId)).tow) return c.redirect("/mine", 303);
     const name = cut(form.name?.replaceAll("_", " ").replace(/\s+/g, " "), 60);
     // Taking over a name that's already there would hand them somebody's tows, so a manager does that link.
     const problem = !/^\p{L}[\p{L}'-]* \p{L}[\p{L}' -]*$/u.test(name) ? "Put in your character's first and last name." : drivers().some((driver) => driver.name.toLowerCase() === name.toLowerCase()) ? `${name} is already on the list. Ask a manager to link you.` : !form.phone ? "Put in your character's phone number." : null;
@@ -266,7 +268,8 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     if (!form.vehicle) return vehiclePage(c, form, "Put in which vehicle it is.", 400);
     if (!c.get("viewer")!.manager && one<{ n: number }>("SELECT count(*) n FROM vehicle_requests WHERE member_id = ? AND created_at > ?", person.id, new Date(Date.now() - 3_600_000).toISOString())!.n >= 10) return vehiclePage(c, form, "That's a lot of requests at once. Give it an hour.", 429);
     const id = Number(run("INSERT INTO vehicle_requests (kind, member_id, vehicle, plate, note, created_at) VALUES (?,?,?,?,?,?)", Object.hasOwn(discord.KINDS, form.kind ?? "") ? form.kind : "maintenance", person.id, cut(form.vehicle, 60), cut(form.plate, 12).toUpperCase(), cut(form.note, 500), new Date().toISOString()).lastInsertRowid);
-    const problem = await announce(id);
+    // Without a bot, the list on the site is all there is.
+    const problem = canPost() ? await announce(id) : null;
     return back(c, "/vehicles", problem ? `Your request is saved, but it didn't post in Discord. ${c.get("viewer")!.manager ? problem : "Let a manager know."}` : "Request sent.", problem ? "bad" : "ok");
   });
 
@@ -298,7 +301,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     return page(c, views.Tows, {
       topic: set("topic_url"), total, drivers: drivers().length,
       waiting: all<Job>(`${TOWS} AND posted = 0 AND review <> 'sent' ORDER BY day DESC, jobs.id DESC`).map((job) => ({ job, post: callPost(job) })),
-      back: all<Job>(`${TOWS} AND posted = 0 AND review = 'sent' ORDER BY day DESC, jobs.id DESC`), discord: Boolean(config.discord),
+      back: all<Job>(`${TOWS} AND posted = 0 AND review = 'sent' ORDER BY day DESC, jobs.id DESC`),
       posted: all<Job>(`${TOWS} AND posted = 1 ORDER BY day DESC, jobs.id DESC LIMIT ?`, c.req.query("all") ? -1 : 30),
       unpaid: one<{ n: number }>("SELECT coalesce(sum(amount), 0) n FROM jobs WHERE kind = 'lssd' AND paid = 0")!.n,
     });
@@ -306,7 +309,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   /** What's been typed before, newest first, so it only needs typing once. */
   const used = (column: "place_from" | "place_to" | "detail" | "deputy") => all<{ value: string }>(`SELECT ${column} value FROM jobs WHERE kind = 'lssd' AND ${column} <> '' GROUP BY ${column} ORDER BY max(id) DESC LIMIT 30`).map((row) => row.value);
   const towForm = (c: Ctx, job: Partial<Job>, problem: string | null = null) => page(c, views.TowForm, {
-    job, problem, discord: Boolean(config.discord), rates: rates(), drivers: drivers(job.member_id), used: { places: used("place_from"), yards: used("place_to"), services: used("detail"), deputies: used("deputy") },
+    job, problem, rates: rates(), drivers: drivers(job.member_id), used: { places: used("place_from"), yards: used("place_to"), services: used("detail"), deputies: used("deputy") },
   }, problem ? 400 : 200);
   app.get("/tows/new", (c) => {
     const last = one<Job>(`${TOWS} ORDER BY jobs.id DESC LIMIT 1`);
@@ -339,7 +342,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   app.post("/tows/:id{[0-9]+}/back", async (c) => {
     const job = find(c), note = cut((await body(c)).note, 500);
     if (!job) return c.notFound();
-    if (!job.discord_id) return back(c, "/drivers", "Link that driver to Discord first, so they can open it.", "bad");
+    if (!job.can_open) return back(c, "/drivers", "Give that driver a sign-in code first, so they can open it.", "bad");
     if (!note) return back(c, "/", "Say what needs fixing first.", "bad");
     // A posted one goes back on the list, since the forum needs the new version.
     run("UPDATE jobs SET review = 'sent', review_note = ?, posted = 0 WHERE id = ?", note, job.id);
@@ -383,9 +386,21 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
 
   // ---- Drivers ----------------------------------------------------------
-  app.get("/drivers", (c) => page(c, views.Drivers, {
-    drivers: drivers(), discord: Boolean(config.discord), accounts: all<views.Account>("SELECT id, name FROM discord_accounts ORDER BY seen_at DESC LIMIT 100"),
-  }));
+  const driversPage = (c: Ctx, fresh: { name: string; code: string } | null = null) => page(c, views.Drivers, {
+    drivers: drivers(), fresh, discord: Boolean(config.discord), accounts: config.discord ? all<views.Account>("SELECT id, name FROM discord_accounts ORDER BY seen_at DESC LIMIT 100") : [],
+  });
+  app.get("/drivers", (c) => driversPage(c));
+  // Shown once, right here. Only a hash of it is kept.
+  app.post("/drivers/:id{[0-9]+}/code", (c) => {
+    const driver = drivers().find((item) => item.id === Number(c.req.param("id")));
+    return driver ? driversPage(c, { name: driver.name, code: newCode(db, driver.id) }) : c.notFound();
+  });
+  app.post("/drivers/:id{[0-9]+}/uncode", (c) => {
+    const driver = drivers().find((item) => item.id === Number(c.req.param("id")));
+    if (!driver) return c.notFound();
+    dropCode(db, driver.id);
+    return back(c, "/drivers", `${driver.name}'s code is off.`);
+  });
   app.post("/drivers", async (c) => {
     const form = await c.req.formData();
     const list = form.getAll("id").map((_, index) => Object.fromEntries(["id", "name", "phone", "email", "forum", "sd_role", "discord_id"].map((name) => [name, String(form.getAll(name)[index] ?? "").trim()])));
@@ -409,6 +424,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   // Kept in the database, so their old tows still have a name on them.
   app.post("/drivers/:id{[0-9]+}/remove", (c) => {
     const { changes } = run("UPDATE members SET left_at = ? WHERE id = ? AND left_at IS NULL", new Date().toISOString(), Number(c.req.param("id")));
+    if (changes) dropCode(db, Number(c.req.param("id")));
     return changes ? back(c, "/drivers", "Removed. Their old tows keep their name.") : c.notFound();
   });
 

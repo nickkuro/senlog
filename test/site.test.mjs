@@ -257,6 +257,48 @@ test("tow drivers are asked to add themselves, and can't take somebody's name", 
   assert.doesNotMatch(await me.text("/drivers"), /Added themselves/);
 });
 
+test("a driver can do it all with a code, and no Discord", async () => {
+  const { db, staff, visitor } = site(), real = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("nothing should go out"); };
+  try {
+    const me = await staff(), bea = visitor();
+    await me.post("/drivers", BEA); await me.post("/drivers", { ...BEA, name: "Cy Tow" });
+    await me.post("/tows/new", { ...TOW, detail: "Beas tow" }); await me.post("/tows/new", { ...TOW, member: "2", detail: "Cys tow" });
+    const makeCode = async (id) => (await (await me.post(`/drivers/${id}/code`)).text()).match(/id="code">([^<]+)</)[1];
+    const code = await makeCode(1);
+    assert.match(code, /^(\w{4}-){2}\w{4}$/);
+    assert.ok(!JSON.stringify(db.prepare("SELECT * FROM members").all()).includes(code), "only a hash is kept");
+    await bea.post("/owner", { key: code.toLowerCase().replaceAll("-", " ") });
+    const mine = await bea.text("/mine");
+    assert.match(mine, /Beas tow/); assert.doesNotMatch(mine, /Cys tow/);
+    for (const path of ["/tows/1", "/billing", "/drivers", "/settings"]) assert.equal((await bea.get(path)).status, 403, path);
+    assert.equal((await bea.post("/drivers/2/code")).status, 403);
+
+    await me.post("/tows/1/back", { note: "Plate" });
+    await bea.post("/mine/1", { ...TOW, detail: "Fixed" });
+    assert.equal(db.prepare("SELECT detail FROM jobs WHERE id = 1").get().detail, "Fixed");
+    await bea.post("/vehicles", { kind: "both", member: "1", vehicle: "Flatbed" });
+    assert.match(await bea.text("/vehicles"), /Request sent\./);
+    const list = await me.text("/vehicles");
+    assert.match(list, /Flatbed/); assert.doesNotMatch(list, /Discord/);
+    for (const path of ["/", "/drivers"]) assert.doesNotMatch(await me.text(path), /Discord/, path);
+    await me.post("/settings", { ...SETTINGS, channel_id: "" });
+    assert.match(await me.text("/settings"), /value="1000"/);
+
+    // A new code, turning it off, or removing them ends what the old one opened.
+    const next = await makeCode(1);
+    assert.equal((await bea.get("/mine")).status, 303);
+    assert.equal((await bea.post("/owner", { key: code })).status, 403);
+    await bea.post("/owner", { key: next });
+    await me.post("/drivers/1/uncode");
+    assert.equal((await bea.get("/mine")).status, 303);
+    await bea.post("/owner", { key: await makeCode(1) });
+    await me.post("/drivers/1/remove");
+    assert.equal((await bea.get("/mine")).status, 303);
+    assert.equal((await bea.post("/owner", { key: "" })).status, 403);
+  } finally { globalThis.fetch = real; }
+});
+
 test("there's one registered owner, and nobody without a name", async () => {
   const { db, staff } = site();
   const me = await staff(), count = () => db.prepare("SELECT count(*) n FROM members").get().n;
