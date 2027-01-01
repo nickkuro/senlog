@@ -38,12 +38,13 @@ CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner INTEGER NOT NULL
 /** Columns added since a database might have been made. */
 const ADDED: [table: string, column: string, type: string][] = [
   ["members", "discord_id", "TEXT NOT NULL DEFAULT ''"],
+  ["members", "self_added", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "discord_id", "TEXT"],
   ["jobs", "review", "TEXT NOT NULL DEFAULT ''"],
   ["jobs", "review_note", "TEXT NOT NULL DEFAULT ''"],
 ];
 
-export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "" } as const;
+export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "", role_signin: "Truck Driver", role_tow: "Tow Truck Driver" } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
 export function openDatabase(path: string): DB {
@@ -69,7 +70,7 @@ export function setSetting(db: DB, key: SettingKey, value: string): void {
   db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
 }
 
-export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; discord_id: string; left_at: string | null }
+export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; discord_id: string; self_added: number; left_at: string | null }
 /** One contract tow. */
 export interface Job {
   id: number; day: string; member_id: number | null; place_from: string; place_to: string; detail: string; amount: number;

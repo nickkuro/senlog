@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { loadConfig } from "../dist/config.js";
 import { DEFAULT_TEMPLATES, fill, monthsBetween } from "../dist/forum.js";
 import { lssdBill } from "../dist/jobs.js";
-import { site } from "./helpers.mjs";
+import { discordReply, site } from "./helpers.mjs";
 
 const RATES = { base: 3000, city: 1000, recovery: 500, cap: 4000 };
-const SETTINGS = { tow_base: "3,000", tow_city: "1000", tow_recovery: "500", tow_cap: "4000", contract_start: "2026-11-22", topic_url: "", channel_id: "" };
+const SETTINGS = { tow_base: "3,000", tow_city: "1000", tow_recovery: "500", tow_cap: "4000", contract_start: "2026-11-22", topic_url: "", channel_id: "", role_signin: "Truck Driver", role_tow: "Tow Truck Driver" };
 const TOW = { day: "2026-12-01", member: "1", detail: "Tow <b>", from: "Route 68", to: "Impound", deputy: "Dep. Fox", city: "on" };
 const BEA = { id: "", discord_id: "", name: "Bea Tow", phone: "111", email: "b@c", forum: "BeaT", sd_role: "employee" };
 
@@ -98,7 +98,7 @@ test("a tow goes from a report to a posted, paid call", async () => {
   assert.equal(row(), undefined);
 });
 
-const DISCORD = { discord: { clientId: "c", clientSecret: "s" } };
+const DISCORD = { discord: { clientId: "c", clientSecret: "s" }, botToken: "secret" };
 const ID = "123456789012345678", OTHER = "223456789012345678";
 
 test("a driver sees their own tows, and only edits one that's sent back", async () => {
@@ -176,12 +176,12 @@ test("only the owner's Discord account can open Settings", async () => {
 test("vehicle requests go to the channel, and update when they're done", async () => {
   const CHANNEL = "323456789012345678", real = globalThis.fetch, sent = [];
   let status = 200;
-  const { db, staff, driver } = site({ ...DISCORD, botToken: "secret" });
+  const { db, staff, driver } = site(DISCORD);
   const me = await staff(), bea = await driver(ID, "bea"), cy = await driver(OTHER, "cy");
   assert.equal((await cy.get("/vehicles")).status, 303, "not linked");
   await me.post("/drivers", { ...BEA, discord_id: ID }); await me.post("/drivers", { ...BEA, name: "Cy Tow", discord_id: OTHER });
   const row = (id) => db.prepare("SELECT * FROM vehicle_requests WHERE id = ?").get(id), ask = { kind: "insurance", member: "1", vehicle: "Flatbed *x*", plate: "sn04", note: "@everyone <b>" };
-  globalThis.fetch = async (url, init) => { sent.push({ url: String(url), method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) }); return status === 200 ? Response.json({ id: "99" }) : new Response("no", { status }); };
+  globalThis.fetch = async (url, init) => { if (init.method === "GET") return Response.json(discordReply(String(url), "", "", ["1"])); sent.push({ url: String(url), method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) }); return status === 200 ? Response.json({ id: "99" }) : new Response("no", { status }); };
   try {
     await bea.post("/vehicles", ask);
     assert.equal(sent.length, 0); assert.equal(row(1).message_id, "", "kept even with nowhere to post it");
@@ -211,6 +211,50 @@ test("vehicle requests go to the channel, and update when they're done", async (
     for (let i = 0; i < 8; i++) await bea.post("/vehicles", ask);
     assert.equal((await bea.post("/vehicles", ask)).status, 429);
   } finally { globalThis.fetch = real; }
+});
+
+test("only the right role gets in, and losing it shuts the door", async () => {
+  const real = globalThis.fetch, now = Date.now, outcome = async (who) => (await who.get("/mine")).status;
+  const { db, staff, driver } = site({ ...DISCORD, ownerDiscordId: "423456789012345678" });
+  assert.equal(await outcome(await driver(ID, "nobody", [])), 303);
+  assert.equal(await outcome(await driver(ID, "tow only", ["2"])), 303, "the tow role alone isn't enough");
+  assert.equal(db.prepare("SELECT count(*) n FROM sessions").get().n + db.prepare("SELECT count(*) n FROM discord_accounts").get().n, 0);
+  assert.equal((await (await driver("423456789012345678", "nick", [])).get("/settings")).status, 200, "the owner always gets in");
+  assert.equal(await outcome(await driver(OTHER, "x", ["1"])), 200);
+  // No bot, no way to check, so nobody.
+  assert.equal(await outcome(await site({ ...DISCORD, botToken: null }).driver(ID, "x", ["1"])), 303);
+
+  const fresh = site(DISCORD), who = await fresh.driver(ID, "x", ["1"]);
+  try {
+    let roles = ["1"], down = true;
+    globalThis.fetch = async (url) => down ? new Response("no", { status: 500 }) : Response.json(discordReply(String(url), ID, "x", roles));
+    Date.now = () => now() + 6 * 60_000;
+    assert.equal(await outcome(who), 200, "Discord being down doesn't throw people out");
+    down = false; roles = [];
+    assert.equal(await outcome(who), 403);
+    assert.equal((await who.post("/vehicles", {})).status, 403);
+  } finally { globalThis.fetch = real; Date.now = now; }
+  assert.equal((await (await staff()).get("/drivers")).status, 200);
+});
+
+test("tow drivers are asked to add themselves, and can't take somebody's name", async () => {
+  const { db, staff, driver } = site(DISCORD);
+  const me = await staff();
+  await me.post("/drivers", BEA);
+  const trucker = await driver(OTHER, "trucker", ["1"]), tow = await driver(ID, "tow", ["1", "2"]);
+  assert.match(await trucker.text("/mine"), /not linked yet/);
+  await trucker.post("/mine/join", { name: "Cy Tow", phone: "5" });
+  assert.match(await tow.text("/mine"), /Add yourself as a driver/);
+  assert.equal((await tow.post("/mine/join", { name: "bea_tow", phone: "5" })).status, 400);
+  assert.equal((await tow.post("/mine/join", { name: "Dee", phone: "5" })).status, 400);
+  assert.equal(db.prepare("SELECT count(*) n FROM members").get().n, 1);
+  await tow.post("/mine/join", { name: "Dee Tow", phone: "5", sd_role: "owner" });
+  await tow.post("/mine/join", { name: "Dee Two", phone: "5" });
+  assert.deepEqual(db.prepare("SELECT name, sd_role, discord_id FROM members WHERE id > 1").all(), [{ name: "Dee Tow", sd_role: "", discord_id: ID }]);
+  assert.match(await tow.text("/mine"), /My reports/);
+  assert.match(await me.text("/drivers"), /Added themselves/);
+  await me.post("/drivers", { ...BEA, id: "2", name: "Dee Tow", discord_id: ID });
+  assert.doesNotMatch(await me.text("/drivers"), /Added themselves/);
 });
 
 test("there's one registered owner, and nobody without a name", async () => {

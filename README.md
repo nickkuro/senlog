@@ -32,13 +32,15 @@ It listens on `127.0.0.1:1139`, so point the web server at that. The web server 
 
 A driver sees only the tows of characters linked to them, and can't change one unless it's been sent back. Unlinking them shuts them out right away.
 
+Signing in needs the Truck Driver role in your Discord server, and the bot is what checks it, so set that up too. Anybody who also has the Tow Truck Driver role and isn't on the list gets asked to add themselves. Both role names can be changed in Settings. Taking the role off somebody shuts them out within five minutes. `OWNER_DISCORD_ID` and the manager key get in without it.
+
 ## The bot
 
 1. In the same Discord app, open Bot, reset the token and set it as `DISCORD_BOT_TOKEN`. It doesn't need any of the privileged intents.
 2. In Settings, use **Add the bot to your server**.
 3. Paste the channel's link or ID into Settings. The bot says hello there, so you know it works. In a private channel, give it View Channel, Send Messages and Embed Links first.
 
-It only posts, so it always shows as offline. Marking a request done updates its post.
+It doesn't stay connected, so it always shows as offline. Marking a request done updates its post.
 
 ## Good to know
 

@@ -43,6 +43,8 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   for (const name of ["site.css", "site.js", "grain.svg", "zilla-slab-latin-700-normal.woff2", "public-sans-latin-wght-normal.woff2"]) files.set(name, new Uint8Array(readFileSync(join(ASSETS, name))));
   const version = createHash("sha256").update(files.get("site.css")!).update(files.get("site.js")!).digest("hex").slice(0, 10);
 
+  const roles = discord.roleCheck(config, () => ({ signIn: set("role_signin"), tow: set("role_tow"), channel: set("channel_id") }));
+
   // ---- Helpers ----------------------------------------------------------
   const all = <T,>(sql: string, ...args: unknown[]): T[] => db.prepare(sql).all(...args) as T[];
   const one = <T,>(sql: string, ...args: unknown[]): T | undefined => db.prepare(sql).get(...args) as T | undefined;
@@ -107,6 +109,13 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
 
   // ---- Signing in -------------------------------------------------------
+  /** Why this Discord account can't come in, or null if it can. The owner always can. */
+  const turnedAway = async (discordId: string): Promise<string | null> => {
+    if (discordId === config.ownerDiscordId) return null;
+    try {
+      return (await roles.standing(discordId)).signIn ? null : `You need the ${set("role_signin").split(",").map((name) => name.trim()).filter(Boolean).join(" or ")} role in our Discord to sign in.`;
+    } catch { return "We couldn't check your Discord roles. Try again in a bit, or let a manager know."; }
+  };
   const signIn = (c: Ctx, problem: string | null, status: 200 | 400 | 403 | 429 = 200) => page(c, views.SignIn, { problem, discord: Boolean(config.discord) }, status);
   const open = (c: Ctx, discordId: string | null) => {
     const old = getCookie(c, COOKIE);
@@ -137,11 +146,18 @@ export function createApp(config: Config, db: DB): Hono<Env> {
       console.error("[discord]", error);
       return signIn(c, "Discord wouldn't confirm who you are. Try again in a bit.", 400);
     }
+    const refused = await turnedAway(user.id);
+    if (refused) return signIn(c, refused, 403);
     run("INSERT INTO discord_accounts (id, name, seen_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at", user.id, user.name, new Date().toISOString());
     return open(c, user.id);
   });
   // Nothing past here is for strangers.
   app.use(async (c, next) => {
+    const discordId = c.get("viewer")?.discordId, refused = discordId ? await turnedAway(discordId) : null;
+    if (refused) {
+      c.set("viewer", null);
+      return signIn(c, refused, 403);
+    }
     if (c.get("viewer")) return next();
     return c.req.path === "/" ? signIn(c, null) : c.redirect("/", 303);
   });
@@ -184,12 +200,23 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   const fixForm = (c: Ctx, job: Partial<Job>, problem: string | null = null) => page(c, views.TowForm, {
     job, problem, rates: rates(), drivers: own(c).filter((driver) => driver.id === job.member_id), used: NOBODY, discord: true, mine: true,
   }, problem ? 400 : 200);
-  app.get("/mine", (c) => {
+  app.get("/mine", async (c) => {
     const characters = own(c), viewer = c.get("viewer")!;
     if (viewer.manager) return c.redirect("/", 303);
+    if (!characters.length && (await roles.standing(viewer.discordId!)).tow) return page(c, views.AddYourself, { values: {}, problem: null });
     if (!characters.length) return page(c, views.NotLinked, { name: one<{ name: string }>("SELECT name FROM discord_accounts WHERE id = ?", viewer.discordId)?.name ?? "somebody" });
     const reports = all<Job>(`${TOWS} AND member_id IN (${characters.map(() => "?").join(",")}) ORDER BY review = 'sent' DESC, day DESC, jobs.id DESC LIMIT 200`, ...characters.map((driver) => driver.id));
     return page(c, views.Mine, { names: characters.map((driver) => driver.name), reports: reports.map((job) => ({ job, post: callPost(job) })) });
+  });
+  app.post("/mine/join", async (c) => {
+    const viewer = c.get("viewer")!, form = await body(c);
+    if (viewer.manager || own(c).length || !(await roles.standing(viewer.discordId!)).tow) return c.redirect("/mine", 303);
+    const name = cut(form.name?.replaceAll("_", " ").replace(/\s+/g, " "), 60);
+    // Taking over a name that's already there would hand them somebody's tows, so a manager does that link.
+    const problem = !/^\p{L}[\p{L}'-]* \p{L}[\p{L}' -]*$/u.test(name) ? "Put in your character's first and last name." : drivers().some((driver) => driver.name.toLowerCase() === name.toLowerCase()) ? `${name} is already on the list. Ask a manager to link you.` : !form.phone ? "Put in your character's phone number." : null;
+    if (problem) return page(c, views.AddYourself, { values: form, problem }, 400);
+    run("INSERT INTO members (name, phone, email, forum, discord_id, self_added, joined_at) VALUES (?,?,?,?,?,1,?)", name, cut(form.phone, 20), cut(form.email, 80), cut(form.forum, 60), viewer.discordId, new Date().toISOString());
+    return back(c, "/mine", "You're on the list.");
   });
   app.get("/mine/:id{[0-9]+}", (c) => {
     const job = ownTow(c);
@@ -367,7 +394,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     if (list.some((row) => row.discord_id && !/^\d{17,20}$/.test(row.discord_id))) return back(c, "/drivers", "A Discord user ID is 17 to 20 digits, not a username. Nothing was saved.", "bad");
     db.transaction(() => list.filter((row) => row.name).forEach((row) => {
       const values = [cut(row.name, 60), cut(row.phone, 20), cut(row.email, 80), cut(row.forum, 60), ["owner", "manager", "employee"].includes(row.sd_role!) ? row.sd_role : "", row.discord_id];
-      if (row.id) run("UPDATE members SET name = ?, phone = ?, email = ?, forum = ?, sd_role = ?, discord_id = ? WHERE id = ?", ...values, row.id);
+      if (row.id) run("UPDATE members SET name = ?, phone = ?, email = ?, forum = ?, sd_role = ?, discord_id = ?, self_added = 0 WHERE id = ?", ...values, row.id);
       else run("INSERT INTO members (name, phone, email, forum, sd_role, discord_id, joined_at) VALUES (?,?,?,?,?,?,?)", ...values, new Date().toISOString());
     }))();
     return back(c, "/drivers", "Saved.");
@@ -387,7 +414,8 @@ export function createApp(config: Config, db: DB): Hono<Env> {
 
   // ---- Settings ---------------------------------------------------------
   const KEYS = Object.keys(SETTING_DEFAULTS) as SettingKey[];
-  app.get("/settings", (c) => page(c, views.Settings, {
+  app.get("/settings", async (c) => page(c, views.Settings, {
+    roleProblem: config.discord ? await roles.problem() : null,
     discord: Boolean(config.discord), redirect: discord.redirectUri(config), invite: config.discord ? discord.inviteUrl(config) : null, bot: Boolean(config.botToken), locked: Boolean(config.ownerDiscordId),
     values: Object.fromEntries(KEYS.map((name) => [name, set(name)])) as Record<SettingKey, string>,
     templates: DEFAULT_TEMPLATES.map((item) => one<Template>("SELECT * FROM templates WHERE slug = ?", item.slug)!),
@@ -406,8 +434,10 @@ export function createApp(config: Config, db: DB): Hono<Env> {
       if (!channel) return back(c, "/settings", "That's not a channel link or ID. Nothing was saved.", "bad");
       form.channel_id = channel;
     }
+    if (!form.role_signin) return back(c, "/settings", "Name at least one role that can sign in. Nothing was saved.", "bad");
     const moved = Boolean(form.channel_id) && form.channel_id !== set("channel_id");
     for (const name of KEYS) setSetting(db, name, cut(form[name], 200));
+    roles.forget();
     if (!moved) return back(c, "/settings", "Saved.");
     if (!config.botToken) return back(c, "/settings", "Saved. The bot can't post there until DISCORD_BOT_TOKEN is set.");
     // Says hello in a new channel, so a mix-up shows now and not on the first request.

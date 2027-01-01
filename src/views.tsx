@@ -198,6 +198,21 @@ export const Vehicles: FC<{ shell: Shell; people: Driver[]; open: VehicleRequest
   );
 };
 
+export const AddYourself: FC<{ shell: Shell; values: Record<string, string>; problem: string | null }> = ({ shell, values, problem }) => (
+  <Page shell={shell} title="Add yourself"><div class="narrow">
+    <h1>Add yourself as a driver</h1><p>You've got the tow role, so we need your character's details for the tow log.</p><Problem text={problem} />
+    <form class="card stack" method="post" action="/mine/join">
+      <div class="fields">
+        <label class="f">Character name<input name="name" required maxlength={60} value={values.name} /></label>
+        <label class="f">Phone<input name="phone" required maxlength={20} value={values.phone} /></label>
+        <label class="f">Email<input name="email" maxlength={80} value={values.email} /></label>
+        <label class="f">(( SD forum account ))<input name="forum" maxlength={60} value={values.forum} /></label>
+      </div>
+      <div><button class="btn primary">Add me</button></div>
+    </form></div>
+  </Page>
+);
+
 export const NotLinked: FC<{ shell: Shell; name: string }> = ({ shell, name }) => (
   <Page shell={shell} title="Not linked yet"><h1>You're not linked yet</h1><p>You're signed in to Discord as <strong>{name}</strong>. Ask a manager to link you to your character, then reload this page.</p><a class="btn" href="/mine">Reload</a></Page>
 );
@@ -224,6 +239,7 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[];
     <form method="post" action="/drivers">
       {[...drivers, null].map((driver) => (
         <fieldset class="card"><legend>{driver?.name ?? "Add a driver"}</legend><input type="hidden" name="id" value={driver ? String(driver.id) : ""} />
+          {driver?.self_added ? <p class="gap">Added themselves. Pick whether they're on the SD paperwork, then save.</p> : null}
           <div class="fields">
             <label class="f">Name<input name="name" maxlength={60} value={driver?.name} /></label>
             <label class="f">Phone<input name="phone" maxlength={20} value={driver?.phone} /></label>
@@ -240,7 +256,7 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[];
   </Page>
 );
 
-export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[]; discord: boolean; redirect: string; invite: string | null; bot: boolean; locked: boolean }> = ({ shell, values, templates, discord, redirect, invite, bot, locked }) => {
+export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[]; discord: boolean; redirect: string; invite: string | null; bot: boolean; locked: boolean; roleProblem: string | null }> = ({ shell, roleProblem, values, templates, discord, redirect, invite, bot, locked }) => {
   const Rate: FC<{ name: SettingKey; label: string }> = ({ name, label }) => <label class="f">{label}<input name={name} inputmode="numeric" required maxlength={12} value={values[name]} /></label>;
   return (
     <Page shell={shell} title="Settings">
@@ -250,9 +266,10 @@ export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; te
         <div class="fields"><Rate name="tow_base" label="Base rate ($)" /><Rate name="tow_city" label="City callout ($)" /><Rate name="tow_recovery" label="Off-road recovery ($)" /><Rate name="tow_cap" label="Most a call can bill ($)" /></div>
         <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label>
           <label class="f">Channel for vehicle requests<input name="channel_id" maxlength={200} value={values.channel_id} placeholder="Channel link or ID" /></label></div>
+        <div class="fields"><label class="f">Discord role that can sign in<input name="role_signin" required maxlength={200} value={values.role_signin} /></label><label class="f">Discord role asked to add themselves as drivers<input name="role_tow" maxlength={200} value={values.role_tow} /></label></div>
         <div><button class="btn primary">Save</button></div>
       </form>
-      <section class="card"><h2>Discord</h2>{discord ? <p>Sign-in is on.</p> : <p>Sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}
+      <section class="card"><h2>Discord</h2>{roleProblem ? <p class="gap">{roleProblem}</p> : null}{discord ? <p>Sign-in is on.</p> : <p>Sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}
         <p class="flat">{bot ? "The bot is set up." : "The bot is off. Copy its token from the same app, and set DISCORD_BOT_TOKEN where the site runs."}{invite ? <> <a href={invite} target="_blank" rel="noreferrer">Add the bot to your server</a></> : null}</p></section>
       <section><h2>Post formats</h2><p class="muted">Only touch these if the Sheriff changes the format.</p>
         {templates.map((template) => (
