@@ -1,0 +1,32 @@
+# Portainer: Stacks -> Add stack -> Repository, point it at this repo, and set
+# PUBLIC_URL and OWNER_KEY under "Environment variables".
+services:
+  senlog:
+    build: .
+    image: senlog:latest
+    # Built from this repo, never pulled.
+    pull_policy: build
+    container_name: senlog
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in the stack environment}
+      OWNER_KEY: ${OWNER_KEY:-}
+      GTAW_CLIENT_ID: ${GTAW_CLIENT_ID:-}
+      GTAW_CLIENT_SECRET: ${GTAW_CLIENT_SECRET:-}
+      HOST: 0.0.0.0
+      PORT: 8080
+      DATABASE_PATH: /app/data/senlog.sqlite
+    # Loopback only, for the web server on the same machine to proxy to.
+    # 1137 is Sustainable Horizons and 1138 is Harmony Hills.
+    ports:
+      - "127.0.0.1:1139:8080"
+    volumes:
+      - senlog-data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  senlog-data:
+    name: senlog-data
