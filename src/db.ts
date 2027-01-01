@@ -47,7 +47,8 @@ const ADDED: [table: string, column: string, type: string][] = [
   ["jobs", "review_note", "TEXT NOT NULL DEFAULT ''"],
 ];
 
-export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "", role_signin: "Truck Driver", role_tow: "Tow Truck Driver" } as const;
+/** owner_member is the character whoever holds the manager key plays. It's picked on the Drivers page. */
+export const SETTING_DEFAULTS = { owner_member: "", tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "", role_signin: "Truck Driver", role_tow: "Tow Truck Driver" } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
 export function openDatabase(path: string): DB {

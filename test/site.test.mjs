@@ -299,6 +299,28 @@ test("a driver can do it all with a code, and no Discord", async () => {
   } finally { globalThis.fetch = real; }
 });
 
+test("the owner key can be tied to a character", async () => {
+  const { staff, visitor } = site(), me = await staff(), bea = visitor();
+  await me.post("/drivers", BEA); await me.post("/drivers", { ...BEA, name: "Cy Tow" });
+  await me.post("/tows/new", TOW); await me.post("/tows/new", { ...TOW, member: "2" });
+  const picked = async (path) => (await me.text(path)).match(/<option value="(\d+)" selected/)?.[1];
+  assert.equal(await picked("/tows/new"), "2", "the last driver, until one is tied");
+  await me.post("/drivers/1/me");
+  assert.match(await me.text("/drivers"), /You, with the owner key/);
+  await me.post("/settings", SETTINGS);
+  assert.equal(await picked("/tows/new"), "1", "saving Settings leaves it alone");
+  assert.match(await me.text("/vehicles"), /<option value="1" selected[^>]*>Bea Tow/);
+  assert.doesNotMatch(await me.text("/tows/1"), /send this back/); assert.match(await me.text("/tows/2"), /send this back/);
+
+  const code = (await (await me.post("/drivers/2/code")).text()).match(/id="code">([^<]+)</)[1];
+  await bea.post("/owner", { key: code });
+  assert.equal((await bea.post("/drivers/2/me")).status, 403, "a driver can't take it");
+  await me.post("/drivers/1/me");
+  assert.doesNotMatch(await me.text("/drivers"), /You, with the owner key/);
+  await me.post("/drivers/1/me"); await me.post("/drivers/1/remove");
+  assert.equal(await picked("/tows/new"), "2", "removing them unties it");
+});
+
 test("there's one registered owner, and nobody without a name", async () => {
   const { db, staff } = site();
   const me = await staff(), count = () => db.prepare("SELECT count(*) n FROM members").get().n;

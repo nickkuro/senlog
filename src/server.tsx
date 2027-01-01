@@ -102,7 +102,9 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
   app.use(bodyLimit({ maxSize: 200_000 }));
   app.use(async (c, next) => {
-    c.set("viewer", readViewer(db, getCookie(c, COOKIE), key, config.ownerDiscordId));
+    const viewer = readViewer(db, getCookie(c, COOKIE), key, config.ownerDiscordId);
+    if (viewer?.manager) viewer.memberId = one<{ id: number }>("SELECT id FROM members WHERE id = ? AND left_at IS NULL", Number(set("owner_member")))?.id ?? null;
+    c.set("viewer", viewer);
     // A form on somebody else's site can't act for whoever's signed in here.
     if (c.req.method === "POST" && c.req.header("origin") !== origin) return message(c, 403, "That didn't come from here", "Go back, reload the page and try again.");
     return next();
@@ -313,7 +315,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   }, problem ? 400 : 200);
   app.get("/tows/new", (c) => {
     const last = one<Job>(`${TOWS} ORDER BY jobs.id DESC LIMIT 1`);
-    return towForm(c, { day: isoDay(), member_id: drivers().some((driver) => driver.id === last?.member_id) ? last!.member_id : null, place_to: last?.place_to ?? "" });
+    return towForm(c, { day: isoDay(), member_id: c.get("viewer")!.memberId ?? (drivers().some((driver) => driver.id === last?.member_id) ? last!.member_id : null), place_to: last?.place_to ?? "" });
   });
   app.post("/tows/new", async (c) => {
     const { job, problem } = readTow(await body(c));
@@ -395,6 +397,14 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     const driver = drivers().find((item) => item.id === Number(c.req.param("id")));
     return driver ? driversPage(c, { name: driver.name, code: newCode(db, driver.id) }) : c.notFound();
   });
+  // Pressing it on the one that's already picked undoes it.
+  app.post("/drivers/:id{[0-9]+}/me", (c) => {
+    const driver = drivers().find((item) => item.id === Number(c.req.param("id")));
+    if (!driver) return c.notFound();
+    const undo = c.get("viewer")!.memberId === driver.id;
+    setSetting(db, "owner_member", undo ? "" : String(driver.id));
+    return back(c, "/drivers", undo ? `${driver.name} isn't tied to the owner key anymore.` : `${driver.name} is tied to the owner key.`);
+  });
   app.post("/drivers/:id{[0-9]+}/uncode", (c) => {
     const driver = drivers().find((item) => item.id === Number(c.req.param("id")));
     if (!driver) return c.notFound();
@@ -429,7 +439,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
 
   // ---- Settings ---------------------------------------------------------
-  const KEYS = Object.keys(SETTING_DEFAULTS) as SettingKey[];
+  const KEYS = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter((name) => name !== "owner_member");
   app.get("/settings", async (c) => page(c, views.Settings, {
     roleProblem: config.discord ? await roles.problem() : null,
     discord: Boolean(config.discord), redirect: discord.redirectUri(config), invite: config.discord ? discord.inviteUrl(config) : null, bot: Boolean(config.botToken), locked: Boolean(config.ownerDiscordId),

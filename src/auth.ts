@@ -39,6 +39,7 @@ export function dropCode(db: DB, memberId: number, next = ""): void {
 export const whoseCode = (db: DB, code: string): number | null =>
   (db.prepare("SELECT id FROM members WHERE login_code = ? AND left_at IS NULL").get(codeHash(code)) as { id: number } | undefined)?.id ?? null;
 
+/** memberId is the character they play, if the site knows. */
 export interface Viewer { manager: boolean; settings: boolean; discordId: string | null; memberId: number | null }
 export function readViewer(db: DB, id: string | undefined, key: string, ownerDiscordId: string | null): Viewer | null {
   const row = id ? db.prepare("SELECT s.owner, s.discord_id, m.id member_id FROM sessions s LEFT JOIN members m ON m.id = s.member_id AND m.left_at IS NULL AND m.login_code <> '' WHERE s.id = ? AND s.expires_at > ?").get(stored(id, key), Date.now()) as { owner: number; discord_id: string | null; member_id: number | null } | undefined : undefined;

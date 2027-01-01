@@ -29,6 +29,8 @@ It listens on `127.0.0.1:1139`, so point the web server at that. The web server 
 
 On the Drivers page, press **Make a sign-in code** and send it to the driver. They type it on the sign-in page. Making a new one, or turning it off, signs them out. That's all you need.
 
+On your own character, press **This is me** instead. That ties it to `OWNER_KEY`, so you don't need a code, and new reports and requests start with you picked.
+
 ## Discord sign-in, if you want it
 
 1. Make an app in the [Discord developer portal](https://discord.com/developers/applications). Under OAuth2, add `<PUBLIC_URL>/auth/callback` as a redirect, and copy the client ID and secret into the two variables. 

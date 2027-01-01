@@ -76,7 +76,7 @@ const Post: FC<PropsWithChildren<{ id: string; title: string; post: Filled; note
 );
 
 /** Only somebody who can sign in can open what's sent back to them. */
-const SendBack: FC<{ job: Partial<Job> }> = ({ job }) => !job.id ? null : job.can_open ? (
+const SendBack: FC<{ job: Partial<Job>; me: number | null }> = ({ job, me }) => !job.id || (me && job.member_id === me) ? null : job.can_open ? (
   <details class="back"><summary>Send back for edits</summary>
     <form class="stack" method="post" action={`/tows/${job.id}/back`}>
       <label class="f">What needs fixing?<textarea class="note" name="note" required maxlength={500} /></label>
@@ -93,7 +93,7 @@ export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: 
     {drivers ? null : <p class="empty">Start by <a href="/drivers">adding your drivers</a>.</p>}
     {waiting.length ? <section><h2>To post</h2>
       {waiting.map(({ job, post }) => (
-        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} />}
+        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} me={shell.viewer!.memberId} />}
           note={job.review === "fixed" ? `${job.member_name} fixed this. You asked: ${job.review_note}` : undefined}>
           <form method="post" action={`/tows/${job.id}/posted`}><button class="btn small">Mark posted</button></form><a href={`/tows/${job.id}`}>Edit</a>
         </Post>
@@ -140,7 +140,7 @@ export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; r
           {job.posted ? <button class="btn small" formaction={`/tows/${job.id}/posted`} formnovalidate>Not posted after all</button> : null}
           <button class="btn small danger" formaction={`/tows/${job.id}/delete`} formnovalidate data-confirm="Press again to delete">Delete</button></div> : null}</div>
       </form>
-      {mine || job.review === "sent" ? null : <SendBack job={job} />}
+      {mine || job.review === "sent" ? null : <SendBack job={job} me={shell.viewer!.memberId} />}
     </div>
   </Page>
 );
@@ -177,7 +177,7 @@ export const Vehicles: FC<{ shell: Shell; people: Driver[]; open: VehicleRequest
         <form class="stack" method="post" action="/vehicles">
           <div class="fields">
             <label class="f">What does it need?<select name="kind">{Object.entries(KINDS).map(([key, label]) => <option value={key} selected={values.kind === key}>{label}</option>)}</select></label>
-            {people.length > 1 ? <label class="f">Who's asking?<select name="member" required><option value="">Pick somebody</option>{people.map((person) => <option value={String(person.id)} selected={values.member === String(person.id)}>{person.name}</option>)}</select></label> : <input type="hidden" name="member" value={String(people[0]!.id)} />}
+            {people.length > 1 ? <label class="f">Who's asking?<select name="member" required><option value="">Pick somebody</option>{people.map((person) => <option value={String(person.id)} selected={(values.member ?? String(shell.viewer!.memberId)) === String(person.id)}>{person.name}</option>)}</select></label> : <input type="hidden" name="member" value={String(people[0]!.id)} />}
             <label class="f">Vehicle<input name="vehicle" required maxlength={60} list="vehicles" value={values.vehicle} /></label>
             <label class="f">Plate<input name="plate" maxlength={12} value={values.plate} /></label>
           </div>
@@ -242,8 +242,9 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[];
             {discord ? <label class="f">(( Discord user ID ))<input name="discord_id" inputmode="numeric" maxlength={20} value={driver?.discord_id} placeholder="Links their sign-in" /></label> : <input type="hidden" name="discord_id" value={driver?.discord_id} />}
             <label class="f">On the SD paperwork<select name="sd_role">{Object.entries(ROLES).map(([key, label]) => <option value={key} selected={(driver?.sd_role ?? "employee") === key}>{label}</option>)}</select></label>
           </div>
-          {driver ? <div class="row end"><span class="muted linked">{[driver.login_code ? "Has a sign-in code" : "", discord && driver.discord_id ? `Linked to ${accounts.find((account) => account.id === driver.discord_id)?.name ?? "a Discord that hasn't signed in yet"}` : ""].filter(Boolean).join(". ") || "Can't sign in yet"}</span>
-            <button class="btn small" formaction={`/drivers/${driver.id}/code`} formnovalidate data-confirm={driver.login_code ? "Press again to replace it" : undefined}>{driver.login_code ? "New code" : "Make a sign-in code"}</button>
+          {driver ? <div class="row end"><span class="muted linked">{[driver.id === shell.viewer!.memberId ? "You, with the owner key" : "", driver.login_code ? "Has a sign-in code" : "", discord && driver.discord_id ? `Linked to ${accounts.find((account) => account.id === driver.discord_id)?.name ?? "a Discord that hasn't signed in yet"}` : ""].filter(Boolean).join(". ") || "Can't sign in yet"}</span>
+            <button class="btn small" formaction={`/drivers/${driver.id}/me`} formnovalidate>{driver.id === shell.viewer!.memberId ? "Not me" : "This is me"}</button>
+            {driver.id === shell.viewer!.memberId && !driver.login_code ? null : <button class="btn small" formaction={`/drivers/${driver.id}/code`} formnovalidate data-confirm={driver.login_code ? "Press again to replace it" : undefined}>{driver.login_code ? "New code" : "Make a sign-in code"}</button>}
             {driver.login_code ? <button class="btn small" formaction={`/drivers/${driver.id}/uncode`} formnovalidate data-confirm="Press again to turn it off">Turn code off</button> : null}
             <button class="btn small danger" formaction={`/drivers/${driver.id}/remove`} formnovalidate data-confirm="Press again to remove">Remove</button></div> : null}
         </fieldset>
