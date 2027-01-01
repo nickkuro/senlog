@@ -14,7 +14,7 @@ import { SETTING_DEFAULTS, audit, getSetting, setSetting, type DB, type Job, typ
 import { DEFAULT_TEMPLATES, fill, type Filled, type Template } from "./forum.js";
 import * as gtaw from "./gtaw.js";
 import { JOB_KINDS, lssdBill, money, type TowRates } from "./jobs.js";
-import type { Flash, Shell, Theme } from "./layout.js";
+import type { Flash, Shell } from "./layout.js";
 import * as pub from "./public.js";
 import { applySync, groupRoster, importMembers, sectionFor } from "./roster.js";
 
@@ -66,11 +66,9 @@ export function createApp(config: Config, db: DB): Hono<Env> {
       deleteCookie(c, "senlog_flash", { path: "/", secure });
       try { const parsed = JSON.parse(raw); if (typeof parsed.text === "string") message = { tone: parsed.tone === "bad" ? "bad" : "ok", text: parsed.text }; } catch { /* a mangled cookie is no message */ }
     }
-    const theme = getCookie(c, "senlog_theme");
     const viewer = c.get("viewer");
     return {
       path: c.req.path, viewer, flash: message, version, signIn: Boolean(config.gtaw),
-      theme: theme === "light" || theme === "dark" ? (theme as Theme) : null,
       settings: { tagline: set("tagline"), phone: set("phone"), address: set("address"), discord: set("discord") },
       waiting: viewer && viewer.level >= STAFF ? one<{ n: number }>("SELECT count(*) n FROM requests WHERE status = 'new'")!.n : 0,
     };
@@ -132,13 +130,6 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   app.get("/crew", (c) => page(c, pub.CrewPage, { groups: groupRoster(crew(false).filter((member) => member.status !== "inactive" && !member.is_alt), sections()) }));
   app.get("/book", (c) => page(c, pub.BookPage, { values: {}, problem: null }));
   app.get("/apply", (c) => page(c, pub.ApplyPage, { positions: openPositions(), values: { position: c.req.query("for") ?? "" }, problem: null }));
-  app.post("/theme", async (c) => {
-    const form = await body(c);
-    if (form.theme === "light" || form.theme === "dark") setCookie(c, "senlog_theme", form.theme, { ...cookie, maxAge: 31_536_000 });
-    else deleteCookie(c, "senlog_theme", { path: "/", secure });
-    return c.redirect(safePath(form.next), 303);
-  });
-
   const contactProblem = (c: Ctx, form: Body): string | null => {
     const viewer = c.get("viewer");
     if (viewer?.accountId && viewer.characters.length && !viewer.characters.some((character) => character.name === form.name)) return "Pick one of your own characters.";

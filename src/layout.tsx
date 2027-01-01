@@ -2,10 +2,9 @@ import type { FC, PropsWithChildren } from "hono/jsx";
 import { icon, MESAS, type IconName } from "./art.js";
 import { ADMIN, STAFF, type Viewer } from "./auth.js";
 
-export type Theme = "light" | "dark" | null;
 export interface Flash { tone: "ok" | "bad"; text: string }
 export interface Shell {
-  path: string; theme: Theme; viewer: Viewer | null; flash: Flash | null; signIn: boolean; version: string;
+  path: string; viewer: Viewer | null; flash: Flash | null; signIn: boolean; version: string;
   settings: { tagline: string; phone: string; address: string; discord: string };
   waiting: number;
 }
@@ -17,11 +16,12 @@ export const day = (iso: string): string =>
   new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
 const Page: FC<PropsWithChildren<{ shell: Shell; title: string; body?: string; hidden?: boolean }>> = ({ shell, title, body, hidden, children }) => (
-  <html lang="en" data-theme={shell.theme ?? undefined}>
+  <html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>{title === "Home" ? "Senora Logistics" : `${title} | Senora Logistics`}</title>
+      <meta name="color-scheme" content="dark" />
       <meta name="description" content={shell.settings.tagline} />
       {hidden ? <meta name="robots" content="noindex" /> : null}
       <link rel="icon" href="/assets/logo.svg" type="image/svg+xml" />
@@ -35,14 +35,6 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string; body?: string; h
   </html>
 );
 
-const ThemeSwitch: FC<{ shell: Shell }> = ({ shell }) => (
-  <form class="theme" method="post" action="/theme" aria-label="Page colours">
-    <input type="hidden" name="next" value={shell.path} />
-    {(["auto", "light", "dark"] as const).map((theme) => (
-      <button name="theme" value={theme} aria-pressed={(shell.theme ?? "auto") === theme ? "true" : "false"}>{theme[0]!.toUpperCase() + theme.slice(1)}</button>
-    ))}
-  </form>
-);
 const FlashLine: FC<{ flash: Flash | null }> = ({ flash }) => (flash ? <div class={`flash ${flash.tone}`} role="status">{flash.text}</div> : null);
 const OOC = "(( Not an official GTA:World website. Operated by Awucard. ))";
 
@@ -86,7 +78,7 @@ export const Site: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ s
               {/^https:\/\//.test(shell.settings.discord) ? <a href={shell.settings.discord}>(( Discord ))</a> : null}
             </nav>
           </div>
-          <div class="ooc"><span>{OOC}</span><ThemeSwitch shell={shell} /></div>
+          <div class="ooc"><span>{OOC}</span></div>
         </div>
       </footer>
     </Page>
@@ -133,7 +125,7 @@ export const Dash: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ s
       <div class="hazard" aria-hidden="true" />
       <FlashLine flash={shell.flash} />
       <main id="main"><div class="wrap">{children}</div></main>
-      <footer class="dash-foot"><div class="wrap"><span>{OOC}</span><ThemeSwitch shell={shell} /></div></footer>
+      <footer class="dash-foot"><div class="wrap"><span>{OOC}</span></div></footer>
     </Page>
   );
 };
