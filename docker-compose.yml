@@ -11,6 +11,9 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in the stack environment}
       OWNER_KEY: ${OWNER_KEY:?set OWNER_KEY in the stack environment}
+      # Both from the Discord developer portal. Drivers can sign in once they're set.
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       HOST: 0.0.0.0
       PORT: 8080
       DATABASE_PATH: /app/data/senlog.sqlite

@@ -11,12 +11,16 @@ export const sameSecret = (a: string, b: string): boolean => timingSafeEqual(dig
  */
 const stored = (id: string, key: string): string => digest(`${id}:${key}`).toString("hex");
 
-export function startSession(db: DB, key: string): string {
+/** With a Discord id it's a driver's session. Without one it's a manager's. */
+export function startSession(db: DB, key: string, discordId: string | null = null): string {
   const id = randomBytes(32).toString("base64url");
   db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
-  db.prepare("INSERT INTO sessions (id, owner, expires_at) VALUES (?,1,?)").run(stored(id, key), Date.now() + SESSION_DAYS * 86_400_000);
+  db.prepare("INSERT INTO sessions (id, owner, discord_id, expires_at) VALUES (?,?,?,?)").run(stored(id, key), discordId ? 0 : 1, discordId, Date.now() + SESSION_DAYS * 86_400_000);
   return id;
 }
 export const endSession = (db: DB, id: string, key: string): void => void db.prepare("DELETE FROM sessions WHERE id = ?").run(stored(id, key));
-export const signedIn = (db: DB, id: string | undefined, key: string): boolean =>
-  Boolean(id && db.prepare("SELECT 1 FROM sessions WHERE id = ? AND owner = 1 AND expires_at > ?").get(stored(id, key), Date.now()));
+export interface Viewer { manager: boolean; discordId: string | null }
+export function readViewer(db: DB, id: string | undefined, key: string): Viewer | null {
+  const row = id ? db.prepare("SELECT owner, discord_id FROM sessions WHERE id = ? AND expires_at > ?").get(stored(id, key), Date.now()) as { owner: number; discord_id: string | null } | undefined : undefined;
+  return row && (row.owner || row.discord_id) ? { manager: Boolean(row.owner), discordId: row.discord_id } : null;
+}

@@ -2,7 +2,7 @@
 import { serve } from "@hono/node-server";
 import { setSetting } from "../dist/db.js";
 import { KEY, site } from "./helpers.mjs";
-const { db, app } = site({ publicUrl: "http://localhost:8099" });
+const { db, app } = site({ publicUrl: "http://localhost:8099", discord: { clientId: "demo", clientSecret: "demo" } });
 const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const driver = db.prepare("INSERT INTO members (name, phone, email, forum, sd_role, joined_at) VALUES (?,?,?,?,?,'x')");
 driver.run("Dale Hutchins", "5550101", "dale@example.com", "Player1", "owner");
@@ -14,4 +14,8 @@ tow.run(day(33), 3, "Grapeseed", "Abandoned car", 3000, 0, "Emperor, 46EEK", "De
 tow.run(day(6), 2, "Harmony, the truck stop", "Impound after an arrest", 3000, 0, "Bison, 61HGT", "Dep. Ortega", 0, 1);
 tow.run(day(3), 3, "Route 68, by the diner", "Impound after a traffic stop", 3000, 0, "Rancher XL, 29KLP", "Dep. Ortega", 0, 0);
 tow.run(day(1), 2, "Alamo Sea, north shore", "Pulled out of the water", 3400, 1, "", "Sgt. Boyle", 0, 0);
+db.prepare("UPDATE members SET discord_id = '100000000000000003' WHERE id = 3").run();
+db.prepare("INSERT INTO discord_accounts (id, name, seen_at) VALUES ('100000000000000003','earl.w','x'), ('100000000000000002','rosa_t','y')").run();
+tow.run(day(2), 3, "Grapeseed, the feed store", "Abandoned car", 3000, 0, "Emperor", "Dep. Ortega", 0, 0);
+db.prepare("UPDATE jobs SET review = 'sent', review_note = 'The plate is missing. Add it if you have it.' WHERE id = 5").run();
 serve({ fetch: app.fetch, port: 8099, hostname: "127.0.0.1" }, () => console.log(`http://localhost:8099, owner key: ${KEY}`));

@@ -6,6 +6,8 @@ export interface Config {
   port: number;
   databasePath: string;
   ownerKey: string;
+  /** Driver sign-in. Without it, only the key works. */
+  discord: { clientId: string; clientSecret: string } | null;
 }
 
 /** Reads the environment, and refuses to start half configured. */
@@ -19,7 +21,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const ownerKey = env.OWNER_KEY?.trim() ?? "";
   if (ownerKey.length < 20) throw new Error("OWNER_KEY must be 20 characters or more. It's how you sign in.");
+  const clientId = env.DISCORD_CLIENT_ID?.trim(), clientSecret = env.DISCORD_CLIENT_SECRET?.trim();
+  if (Boolean(clientId) !== Boolean(clientSecret)) throw new Error("Set both DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET, or neither.");
   return {
+    discord: clientId && clientSecret ? { clientId, clientSecret } : null,
     publicUrl,
     host: env.HOST || "127.0.0.1",
     port: Number(env.PORT || 8080),

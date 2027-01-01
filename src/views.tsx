@@ -1,10 +1,11 @@
 import type { FC, PropsWithChildren } from "hono/jsx";
+import type { Viewer } from "./auth.js";
 import type { Driver, Job, SettingKey } from "./db.js";
 import { PLACEHOLDERS, type Filled, type Period, type Template } from "./forum.js";
 import { money, type TowRates } from "./jobs.js";
 
 export interface Flash { tone: "ok" | "bad"; text: string }
-export interface Shell { path: string; signedIn: boolean; flash: Flash | null; version: string }
+export interface Shell { path: string; viewer: Viewer | null; flash: Flash | null; version: string }
 
 export const day = (iso: string): string => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
@@ -28,9 +29,9 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
         <div class="wrap">
           <div class="top">
             <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="42" height="42" /><span>Senora Logistics</span></a>
-            {shell.signedIn ? <form method="post" action="/signout"><button class="linkish">Sign out</button></form> : null}
+            {shell.viewer ? <form method="post" action="/signout"><button class="linkish">Sign out</button></form> : null}
           </div>
-          {shell.signedIn ? <nav aria-label="Main">{NAV.map(([href, label]) => <a href={href} aria-current={shell.path === href || (href === "/" && shell.path.startsWith("/tows")) ? "page" : undefined}>{label}</a>)}</nav> : null}
+          {shell.viewer?.manager ? <nav aria-label="Main">{NAV.map(([href, label]) => <a href={href} aria-current={shell.path === href || (href === "/" && shell.path.startsWith("/tows")) ? "page" : undefined}>{label}</a>)}</nav> : null}
         </div>
       </header>
       <div class="hazard" aria-hidden="true" />
@@ -45,43 +46,69 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
 
 const Problem: FC<{ text: string | null }> = ({ text }) => (text ? <div class="flash bad" role="alert">{text}</div> : null);
 
-export const SignIn: FC<{ shell: Shell; problem: string | null }> = ({ shell, problem }) => (
-  <Page shell={shell} title="Sign in">
-    <div class="narrow"><h1>Sign in</h1><Problem text={problem} />
-      <form class="card stack" method="post" action="/owner">
-        <label class="f">Key<input type="password" name="key" required autocomplete="current-password" /></label>
-        <div><button class="btn primary">Sign in</button></div>
-      </form></div>
-  </Page>
-);
+export const SignIn: FC<{ shell: Shell; problem: string | null; discord: boolean }> = ({ shell, problem, discord }) => {
+  const key = (
+    <form class="stack" method="post" action="/owner">
+      <label class="f">Key<input type="password" name="key" required autocomplete="current-password" /></label>
+      <div><button class={`btn${discord ? "" : " primary"}`}>Sign in</button></div>
+    </form>
+  );
+  return (
+    <Page shell={shell} title="Sign in">
+      <div class="narrow"><h1>Sign in</h1><Problem text={problem} />
+        {discord ? <>
+          <section class="card"><h2>Drivers</h2><p>See your tow reports, and fix any that got sent back.</p><a class="btn primary" href="/auth/discord">Sign in with Discord</a></section>
+          <details class="card" open={Boolean(problem)}><summary>Managers</summary>{key}</details>
+        </> : <div class="card">{key}</div>}
+      </div>
+    </Page>
+  );
+};
 
 export const Message: FC<{ shell: Shell; title: string; text: string }> = ({ shell, title, text }) => (
   <Page shell={shell} title={title}><h1>{title}</h1><p>{text}</p><a class="btn" href="/">Back to the start</a></Page>
 );
 
-const Post: FC<PropsWithChildren<{ id: string; title: string; post: Filled; note?: string }>> = ({ id, title, post, note, children }) => (
+const Post: FC<PropsWithChildren<{ id: string; title: string; post: Filled; note?: string; after?: unknown }>> = ({ id, title, post, note, after, children }) => (
   <article class="paper" id={`at-${id}`}>
     <div class="row spread"><h3>{title}</h3><div class="row"><button class="btn small primary" type="button" data-copy={`#${id}`} hidden>Copy</button>{children}</div></div>
     {note ? <p class="muted">{note}</p> : null}
     {post.missing.length ? <p class="gap"><strong>Still missing:</strong> {post.missing.join(", ")}.</p> : null}
     <pre id={id} tabindex={0}>{post.text}</pre>
+    {after as never}
   </article>
 );
 
-export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: Filled }[]; posted: Job[]; total: number; unpaid: number; drivers: number }> = ({ shell, topic, waiting, posted, total, unpaid, drivers }) => (
+/** Only somebody with a linked Discord can open what's sent back to them. */
+const SendBack: FC<{ job: Partial<Job>; discord: boolean }> = ({ job, discord }) => !discord || !job.id ? null : job.discord_id ? (
+  <details class="back"><summary>Send back for edits</summary>
+    <form class="stack" method="post" action={`/tows/${job.id}/back`}>
+      <label class="f">What needs fixing?<textarea class="note" name="note" required maxlength={500} /></label>
+      <div><button class="btn small">Send it to {job.member_name}</button></div>
+    </form></details>
+) : <p class="muted back">To send this back for edits, <a href="/drivers">link {job.member_name ?? "a driver"} to Discord</a>.</p>;
+
+export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: Filled }[]; back: Job[]; posted: Job[]; total: number; unpaid: number; drivers: number; discord: boolean }> = ({ shell, topic, waiting, back, discord, posted, total, unpaid, drivers }) => (
   <Page shell={shell} title="Tow reports">
     <div class="head">
-      <div><h1>Tow reports</h1><p class="muted num">{waiting.length} to post, {money(unpaid)} not paid yet</p></div>
+      <div><h1>Tow reports</h1><p class="muted num">{waiting.length} to post, {back.length ? `${back.length} sent back, ` : ""}{money(unpaid)} not paid yet</p></div>
       <div class="row">{topic ? <a class="btn" href={topic} target="_blank" rel="noreferrer">Open the tow log</a> : null}<a class="btn primary" href="/tows/new">New report</a></div>
     </div>
     {drivers ? null : <p class="empty">Start by <a href="/drivers">adding your drivers</a>.</p>}
     {waiting.length ? <section><h2>To post</h2>
       {waiting.map(({ job, post }) => (
-        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post}>
+        <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} discord={discord} />}
+          note={job.review === "fixed" ? `${job.member_name} fixed this. You asked: ${job.review_note}` : undefined}>
           <form method="post" action={`/tows/${job.id}/posted`}><button class="btn small">Mark posted</button></form><a href={`/tows/${job.id}`}>Edit</a>
         </Post>
       ))}
     </section> : drivers ? <p class="empty">Nothing to post.</p> : null}
+    {back.length ? <section><h2>Sent back</h2>
+      <ul class="card list">{back.map((job) => (
+        <li><span><a href={`/tows/${job.id}`}>{day(job.day)}</a> <span class="num">{money(job.amount)}</span><span class="sub">{job.member_name}: {job.review_note}</span></span>
+          <form method="post" action={`/tows/${job.id}/unsend`}><button class="btn small">Take it back</button></form></li>
+      ))}</ul>
+    </section> : null}
     {posted.length ? <section><h2>Posted</h2>
       <ul class="card list">{posted.map((job) => (
         <li><span><a href={`/tows/${job.id}`}>{day(job.day)}</a> <span class="num">{money(job.amount)}</span><span class="sub">{[job.member_name, job.detail].filter(Boolean).join(", ")}</span></span>
@@ -94,11 +121,12 @@ export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: 
 
 export interface Used { places: string[]; yards: string[]; services: string[]; deputies: string[] }
 const List: FC<{ id: string; of: string[] }> = ({ id, of }) => <datalist id={id}>{of.map((value) => <option value={value} />)}</datalist>;
-export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; rates: TowRates; used: Used; problem: string | null }> = ({ shell, job, drivers, rates, used, problem }) => (
+export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; rates: TowRates; used: Used; problem: string | null; discord: boolean; mine?: boolean }> = ({ shell, job, drivers, rates, used, problem, discord, mine }) => (
   <Page shell={shell} title={job.id ? "Edit report" : "New report"}>
     <div class="narrow">
-      <h1>{job.id ? "Edit report" : "New report"}</h1><Problem text={problem} />
-      <form class="card stack" method="post" action={job.id ? `/tows/${job.id}` : "/tows/new"} data-rates={JSON.stringify(rates)}>
+      <h1>{mine ? "Fix this report" : job.id ? "Edit report" : "New report"}</h1><Problem text={problem} />
+      {job.review === "sent" ? <p class="gap"><strong>{mine ? "What to fix:" : "With the driver:"}</strong> {job.review_note}</p> : null}
+      <form class="card stack" method="post" action={mine ? `/mine/${job.id}` : job.id ? `/tows/${job.id}` : "/tows/new"} data-rates={JSON.stringify(rates)}>
         <div class="fields">
           <label class="f">Driver<select name="member" required><option value="">Pick somebody</option>{drivers.map((driver) => <option value={String(driver.id)} selected={driver.id === job.member_id}>{driver.name}</option>)}</select></label>
           <label class="f">Date<input type="date" name="day" required value={job.day} /></label>
@@ -112,12 +140,31 @@ export const TowForm: FC<{ shell: Shell; job: Partial<Job>; drivers: Driver[]; r
         <label class="check"><input type="checkbox" name="recovery" checked={Boolean(job.recovery)} />Off-road, ditch or water recovery{rates.recovery ? ` (${money(rates.recovery)})` : ""}</label>
         <p>This one bills <strong class="num" data-total>{money(job.amount ?? rates.base)}</strong>.</p>
         <List id="deputies" of={used.deputies} /><List id="places" of={used.places} /><List id="yards" of={used.yards} /><List id="services" of={used.services} />
-        <div class="row spread"><button class="btn primary">Save</button>{job.id ? <div class="row">
+        <div class="row spread"><button class="btn primary">{mine ? "Save and send it in" : "Save"}</button>{job.id && !mine ? <div class="row">
           {job.posted ? <button class="btn small" formaction={`/tows/${job.id}/posted`} formnovalidate>Not posted after all</button> : null}
           <button class="btn small danger" formaction={`/tows/${job.id}/delete`} formnovalidate data-confirm="Press again to delete">Delete</button></div> : null}</div>
       </form>
+      {mine || job.review === "sent" ? null : <SendBack job={job} discord={discord} />}
     </div>
   </Page>
+);
+
+export const Mine: FC<{ shell: Shell; names: string[]; reports: { job: Job; post: Filled }[] }> = ({ shell, names, reports }) => (
+  <Page shell={shell} title="My reports">
+    <div class="head"><div><h1>My reports</h1><p class="muted">{names.join(", ")}</p></div></div>
+    {reports.length === 0 ? <p class="empty">No tows logged for you yet.</p> : reports.map(({ job, post }) => (
+      <article class="card report">
+        <div class="row spread"><h3>{day(job.day)}, {money(job.amount)}</h3><span class={`tag ${job.review === "sent" ? "bad" : job.paid ? "ok" : ""}`}>{job.review === "sent" ? "Sent back" : job.paid ? "Paid" : job.posted ? "Posted" : job.review === "fixed" ? "Fixed, being checked" : "Not posted yet"}</span></div>
+        <p class="muted">{[names.length > 1 ? job.member_name : "", job.detail].filter(Boolean).join(", ")}</p>
+        {job.review === "sent" ? <><p class="gap"><strong>What to fix:</strong> {job.review_note}</p><a class="btn primary" href={`/mine/${job.id}`}>Fix it</a></> : null}
+        <details><summary>See the report</summary><pre>{post.text}</pre></details>
+      </article>
+    ))}
+  </Page>
+);
+
+export const NotLinked: FC<{ shell: Shell; name: string }> = ({ shell, name }) => (
+  <Page shell={shell} title="Not linked yet"><h1>You're not linked yet</h1><p>You're signed in to Discord as <strong>{name}</strong>. Ask a manager to link you to your character, then reload this page.</p><a class="btn" href="/mine">Reload</a></Page>
 );
 
 export const Billing: FC<{ shell: Shell; period: Period; bill: Filled; unpaid: number; topic: Filled }> = ({ shell, period, bill, unpaid, topic }) => (
@@ -131,9 +178,14 @@ export const Billing: FC<{ shell: Shell; period: Period; bill: Filled; unpaid: n
 );
 
 const ROLES = { owner: "Registered owner", manager: "Manager", employee: "Employee", "": "Not on it" };
-export const Drivers: FC<{ shell: Shell; drivers: Driver[] }> = ({ shell, drivers }) => (
+export interface Account { id: string; name: string }
+export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[]; discord: boolean }> = ({ shell, drivers, accounts, discord }) => (
   <Page shell={shell} title="Drivers">
     <div class="head"><div><h1>Drivers</h1><p class="muted">These details go in the tow log's first post.</p></div></div>
+    {discord ? null : <p class="gap">Discord sign-in is off. <a href="/settings">How to turn it on</a></p>}
+    {(() => { const strangers = accounts.filter((account) => !drivers.some((driver) => driver.discord_id === account.id)); return strangers.length ? <section><h2>Signed in, not linked yet</h2>
+      <ul class="card list">{strangers.map((account) => <li><span><strong>{account.name}</strong><span class="sub num">{account.id}</span></span>
+        <form class="row" method="post" action="/drivers/link"><input type="hidden" name="discord_id" value={account.id} /><select name="member" required aria-label={`Who ${account.name} plays`}><option value="">Pick a character</option>{drivers.filter((driver) => !driver.discord_id).map((driver) => <option value={String(driver.id)}>{driver.name}</option>)}</select><button class="btn small primary">Link</button></form></li>)}</ul></section> : null; })()}
     <form method="post" action="/drivers">
       {[...drivers, null].map((driver) => (
         <fieldset class="card"><legend>{driver?.name ?? "Add a driver"}</legend><input type="hidden" name="id" value={driver ? String(driver.id) : ""} />
@@ -142,9 +194,10 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[] }> = ({ shell, driver
             <label class="f">Phone<input name="phone" maxlength={20} value={driver?.phone} /></label>
             <label class="f">Email<input name="email" maxlength={80} value={driver?.email} /></label>
             <label class="f">(( SD forum account ))<input name="forum" maxlength={60} value={driver?.forum} /></label>
+            <label class="f">(( Discord user ID ))<input name="discord_id" inputmode="numeric" maxlength={20} value={driver?.discord_id} placeholder="Links their sign-in" /></label>
             <label class="f">On the SD paperwork<select name="sd_role">{Object.entries(ROLES).map(([key, label]) => <option value={key} selected={(driver?.sd_role ?? "employee") === key}>{label}</option>)}</select></label>
           </div>
-          {driver ? <div class="row end"><button class="btn small danger" formaction={`/drivers/${driver.id}/remove`} formnovalidate data-confirm="Press again to remove">Remove</button></div> : null}
+          {driver ? <div class="row end">{driver.discord_id ? <span class="muted linked">Linked to {accounts.find((account) => account.id === driver.discord_id)?.name ?? "a Discord that hasn't signed in yet"}</span> : null}<button class="btn small danger" formaction={`/drivers/${driver.id}/remove`} formnovalidate data-confirm="Press again to remove">Remove</button></div> : null}
         </fieldset>
       ))}
       <button class="btn primary">Save drivers</button>
@@ -152,7 +205,7 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[] }> = ({ shell, driver
   </Page>
 );
 
-export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[] }> = ({ shell, values, templates }) => {
+export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[]; discord: boolean; redirect: string }> = ({ shell, values, templates, discord, redirect }) => {
   const Rate: FC<{ name: SettingKey; label: string }> = ({ name, label }) => <label class="f">{label}<input name={name} inputmode="numeric" required maxlength={12} value={values[name]} /></label>;
   return (
     <Page shell={shell} title="Settings">
@@ -162,6 +215,7 @@ export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; te
         <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label></div>
         <div><button class="btn primary">Save</button></div>
       </form>
+      <section class="card"><h2>Driver sign-in</h2>{discord ? <p class="flat">Discord sign-in is on.</p> : <p class="flat">Discord sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}</section>
       <section><h2>Post formats</h2><p class="muted">Only touch these if the Sheriff changes the format.</p>
         {templates.map((template) => (
           <details class="card"><summary>{template.name}</summary>

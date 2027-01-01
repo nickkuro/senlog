@@ -8,7 +8,7 @@ import { site } from "./helpers.mjs";
 const RATES = { base: 3000, city: 1000, recovery: 500, cap: 4000 };
 const SETTINGS = { tow_base: "3,000", tow_city: "1000", tow_recovery: "500", tow_cap: "4000", contract_start: "2026-11-22", topic_url: "" };
 const TOW = { day: "2026-12-01", member: "1", detail: "Tow <b>", from: "Route 68", to: "Impound", deputy: "Dep. Fox", city: "on" };
-const BEA = { id: "", name: "Bea Tow", phone: "111", email: "b@c", forum: "BeaT", sd_role: "employee" };
+const BEA = { id: "", discord_id: "", name: "Bea Tow", phone: "111", email: "b@c", forum: "BeaT", sd_role: "employee" };
 
 test("contract tows bill the base plus extras, held at the cap", () => {
   assert.equal(lssdBill(RATES, false, false), 3000);
@@ -98,6 +98,67 @@ test("a tow goes from a report to a posted, paid call", async () => {
   assert.equal(row(), undefined);
 });
 
+const DISCORD = { discord: { clientId: "c", clientSecret: "s" } };
+const ID = "123456789012345678", OTHER = "223456789012345678";
+
+test("a driver sees their own tows, and only edits one that's sent back", async () => {
+  const { db, staff, driver } = site(DISCORD);
+  const me = await staff(), row = (id) => db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
+  await me.post("/drivers", BEA);
+  await me.post("/drivers", { ...BEA, name: "Cy Tow" });
+  await me.post("/tows/new", { ...TOW, detail: "Beas tow" });
+  await me.post("/tows/new", { ...TOW, member: "2", detail: "Cys tow" });
+
+  const bea = await driver(ID, "bea.discord");
+  assert.match(await bea.text("/mine"), /not linked yet/);
+  assert.equal((await me.post("/tows/1/back", { note: "Plate" })).headers.get("location"), "/drivers", "nobody to send it to yet");
+  assert.match(await me.text("/drivers"), /bea\.discord/);
+  await me.post("/drivers/link", { discord_id: ID, member: "1" });
+  assert.equal((await bea.get("/")).headers.get("location"), "/mine");
+  const mine = await bea.text("/mine");
+  assert.match(mine, /Beas tow/); assert.doesNotMatch(mine, /Cys tow/);
+
+  // Nothing a manager can do is open to a driver.
+  for (const path of ["/tows/new", "/tows/1", "/billing", "/drivers", "/settings"]) assert.equal((await bea.get(path)).status, 403, path);
+  for (const path of ["/tows/new", "/tows/1", "/tows/1/paid", "/tows/1/posted", "/tows/1/back", "/tows/1/unsend", "/tows/1/delete", "/billing/paid", "/drivers", "/drivers/link", "/drivers/1/remove", "/settings", "/settings/format/call"]) assert.equal((await bea.post(path, TOW)).status, 403, path);
+  await bea.post("/mine/1", { ...TOW, detail: "Sneaky" });
+  assert.equal(row(1).detail, "Beas tow", "not sent back, so it's locked");
+
+  await me.post("/tows/1/posted");
+  await me.post("/tows/1/back", { note: "Add the <plate>" });
+  await me.post("/tows/2/back", { note: "x" });
+  assert.equal(row(1).posted, 0);
+  assert.equal(row(2).review, "", "Cy isn't linked");
+  assert.match(await bea.text("/mine/1"), /Add the &lt;plate&gt;/);
+  assert.equal((await bea.get("/mine/2")).status, 404);
+  db.prepare("UPDATE jobs SET review = 'sent' WHERE id = 2").run();
+  assert.equal((await bea.post("/mine/2", TOW)).status, 404, "somebody else's");
+  assert.equal((await bea.post("/mine/1", { ...TOW, deputy: "" })).status, 400);
+  await bea.post("/mine/1", { ...TOW, detail: "Fixed tow", target: "Bison", member: "2", amount: "9" });
+  assert.deepEqual([row(1).detail, row(1).member_id, row(1).review, row(1).amount], ["Fixed tow", 1, "fixed", 3000]);
+  await bea.post("/mine/1", { ...TOW, detail: "Again" });
+  assert.equal(row(1).detail, "Fixed tow", "one go for each time it's sent back");
+  assert.match(await me.text("/"), /Bea Tow fixed this/);
+  await me.post("/tows/1/posted");
+  assert.equal(row(1).review, "");
+
+  // Unlinking shuts the door on the next page.
+  await me.post("/drivers", { ...BEA, id: "1" });
+  assert.match(await bea.text("/mine"), /not linked yet/);
+});
+
+test("Discord sign-in only finishes in the browser that started it", async () => {
+  const { visitor, driver, db } = site(DISCORD);
+  const guest = visitor();
+  assert.equal((await guest.get("/auth/callback?code=x&state=made-up")).status, 400);
+  await guest.get("/auth/discord");
+  assert.equal((await guest.get("/auth/callback?code=x&state=made-up")).status, 400);
+  assert.equal(db.prepare("SELECT count(*) n FROM sessions").get().n, 0);
+  const other = await driver(OTHER, "<i>x");
+  assert.match(await other.text("/mine"), /&lt;i&gt;x/);
+  assert.equal((await site().visitor().get("/auth/discord")).status, 404, "off until it's set up");
+});
+
 test("there's one registered owner, and nobody without a name", async () => {
   const { db, staff } = site();
   const me = await staff(), count = () => db.prepare("SELECT count(*) n FROM members").get().n;
@@ -109,6 +170,8 @@ test("there's one registered owner, and nobody without a name", async () => {
   assert.equal(count(), 1);
   await me.post("/drivers", [...Object.entries({ ...BEA, id: "1", phone: "222" }), ...Object.entries({ ...BEA, name: "Cy Tow" })]);
   assert.equal(count(), 2);
+  await me.post("/drivers", { ...BEA, id: "1", discord_id: "nick#1234" });
+  assert.equal(db.prepare("SELECT discord_id FROM members WHERE id = 1").get().discord_id, "");
   assert.equal(db.prepare("SELECT phone FROM members WHERE id = 1").get().phone, "222");
 });
 
@@ -117,5 +180,6 @@ test("bad configuration stops it starting", () => {
   assert.throws(() => loadConfig({ OWNER_KEY, PUBLIC_URL: "http://senlog.example" }), /https/);
   assert.throws(() => loadConfig({ OWNER_KEY: "short" }), /20/);
   assert.throws(() => loadConfig({}), /20/);
+  assert.throws(() => loadConfig({ OWNER_KEY, DISCORD_CLIENT_ID: "1" }), /both/);
   assert.equal(loadConfig({ OWNER_KEY, PUBLIC_URL: "senlog.example/" }).publicUrl, "https://senlog.example");
 });

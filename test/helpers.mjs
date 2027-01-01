@@ -3,7 +3,7 @@ import { createApp } from "../dist/server.js";
 export const KEY = "test-owner-key-of-some-length";
 /** The real app on a throwaway database, with a browser's worth of cookies. */
 export function site(config = {}, db = openDatabase(":memory:")) {
-  const app = createApp({ publicUrl: "http://localhost:8080", host: "", port: 0, databasePath: "", ownerKey: KEY, ...config }, db);
+  const app = createApp({ publicUrl: "http://localhost:8080", host: "", port: 0, databasePath: "", ownerKey: KEY, discord: null, ...config }, db);
   const visitor = () => {
     const jar = new Map();
     const send = async (path, init = {}) => {
@@ -20,5 +20,13 @@ export function site(config = {}, db = openDatabase(":memory:")) {
     };
   };
   const staff = async () => { const who = visitor(); await who.post("/owner", { key: KEY }); return who; };
-  return { db, app, visitor, staff };
+  /** Signs in through Discord, with Discord's side faked. */
+  const driver = async (id, name) => {
+    const who = visitor(), real = globalThis.fetch;
+    const state = new URL((await who.get("/auth/discord")).headers.get("location")).searchParams.get("state");
+    globalThis.fetch = async (url) => Response.json(String(url).endsWith("/oauth2/token") ? { access_token: "t" } : { id, username: name });
+    try { await who.get(`/auth/callback?code=x&state=${state}`); } finally { globalThis.fetch = real; }
+    return who;
+  };
+  return { db, app, visitor, staff, driver };
 }

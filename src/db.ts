@@ -25,8 +25,18 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS templates (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT NOT NULL, body TEXT NOT NULL);
+-- Everybody who's signed in with Discord, so a manager can pick who they are.
+CREATE TABLE IF NOT EXISTS discord_accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, seen_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL);
 `;
+
+/** Columns added since a database might have been made. */
+const ADDED: [table: string, column: string, type: string][] = [
+  ["members", "discord_id", "TEXT NOT NULL DEFAULT ''"],
+  ["sessions", "discord_id", "TEXT"],
+  ["jobs", "review", "TEXT NOT NULL DEFAULT ''"],
+  ["jobs", "review_note", "TEXT NOT NULL DEFAULT ''"],
+];
 
 export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "" } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
@@ -37,6 +47,10 @@ export function openDatabase(path: string): DB {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA);
+  for (const [table, column, type] of ADDED) {
+    const columns = db.pragma(`table_info(${table})`) as { name: string }[];
+    if (!columns.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
   const template = db.prepare("INSERT OR IGNORE INTO templates (slug, name, body) VALUES (?,?,?)");
   for (const item of DEFAULT_TEMPLATES) template.run(item.slug, item.name, item.body);
   return db;
@@ -50,9 +64,12 @@ export function setSetting(db: DB, key: SettingKey, value: string): void {
   db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
 }
 
-export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; left_at: string | null }
+export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; discord_id: string; left_at: string | null }
 /** One contract tow. */
 export interface Job {
   id: number; day: string; member_id: number | null; place_from: string; place_to: string; detail: string; amount: number;
-  city: number; recovery: number; target: string; deputy: string; paid: number; posted: number; member_name?: string | null;
+  city: number; recovery: number; target: string; deputy: string; paid: number; posted: number;
+  /** "sent" is back with the driver for edits. "fixed" is back from them. */
+  review: "" | "sent" | "fixed"; review_note: string;
+  member_name?: string | null; discord_id?: string | null;
 }
