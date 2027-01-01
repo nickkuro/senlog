@@ -26,6 +26,7 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
     </head>
     <body>
       <a class="skip" href="#main">Skip to the page</a>
+      <p class="notice">This site is a temporary solution while the old site is restored.</p>
       <header class="mast">
         <div class="wrap">
           <div class="top">
