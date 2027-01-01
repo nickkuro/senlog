@@ -156,7 +156,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   /** The site's open to anybody. These few things aren't. */
   const ownerOnly: MiddlewareHandler<Env> = async (c, next) => (c.get("viewer").manager ? next() : c.req.method === "GET" ? c.redirect("/owner", 303) : message(c, 403, "Owner only", "That one needs the owner key."));
   app.use("/settings/*", ownerOnly, async (c, next) => (c.get("viewer").settings ? next() : message(c, 403, "Settings are locked", "Only the owner's Discord account can open these.")));
-  for (const path of ["/tows/:id/back", "/tows/:id/unsend", "/tows/:id/delete", "/drivers/:id/me", "/drivers/:id/confirm", "/drivers/:id/remove"]) app.use(path, ownerOnly);
+  for (const path of ["/tows/:id/back", "/tows/:id/unsend", "/tows/:id/delete", "/tows/:id/paid", "/billing/*", "/drivers/:id/me", "/drivers/:id/confirm", "/drivers/:id/remove"]) app.use(path, ownerOnly);
 
   // ---- Shared -----------------------------------------------------------
   const TOWS = `SELECT jobs.*, members.name member_name FROM jobs LEFT JOIN members ON members.id = jobs.member_id WHERE kind = 'lssd'`;
@@ -235,14 +235,17 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   app.get("/dashboard/*", (c) => c.redirect("/", 303));
 
   // ---- Tow reports ------------------------------------------------------
+  const TABS: Record<views.Tab, string> = { submitted: "posted = 0 AND review <> 'sent'", sent: "posted = 0 AND review = 'sent'", posted: "posted = 1 AND paid = 0", paid: "posted = 1 AND paid = 1" };
+  const at = (tab: views.Tab) => (tab === "submitted" ? "/" : `/?tab=${tab}`);
   app.get("/", (c) => {
-    const total = one<{ n: number }>("SELECT count(*) n FROM jobs WHERE kind = 'lssd' AND posted = 1")!.n;
+    const asked = c.req.query("tab") ?? "", tab = (Object.hasOwn(TABS, asked) ? asked : "submitted") as views.Tab, manager = c.get("viewer").manager;
+    const counts = Object.fromEntries(Object.entries(TABS).map(([name, where]) => [name, one<{ n: number }>(`SELECT count(*) n FROM jobs WHERE kind = 'lssd' AND ${where}`)!.n])) as Record<views.Tab, number>;
+    // Anything still to do always shows in full. Only the finished ones get long.
+    const most = tab === "submitted" || tab === "sent" || c.req.query("all") ? -1 : 30;
     return page(c, views.Tows, {
-      topic: set("topic_url"), total, drivers: drivers().length, pending: c.get("viewer").manager ? pending().length : 0,
-      waiting: all<Job>(`${TOWS} AND posted = 0 AND review <> 'sent' ORDER BY day DESC, jobs.id DESC`).map((job) => ({ job, post: callPost(job) })),
-      back: all<Job>(`${TOWS} AND posted = 0 AND review = 'sent' ORDER BY day DESC, jobs.id DESC`),
-      posted: all<Job>(`${TOWS} AND posted = 1 ORDER BY day DESC, jobs.id DESC LIMIT ?`, c.req.query("all") ? -1 : 30),
-      unpaid: one<{ n: number }>("SELECT coalesce(sum(amount), 0) n FROM jobs WHERE kind = 'lssd' AND paid = 0")!.n,
+      tab, counts, topic: set("topic_url"), drivers: drivers().length, pending: manager ? pending().length : 0,
+      jobs: all<Job>(`${TOWS} AND ${TABS[tab]} ORDER BY day DESC, jobs.id DESC LIMIT ?`, most).map((job) => ({ job, post: callPost(job) })),
+      unpaid: manager ? one<{ n: number }>("SELECT coalesce(sum(amount), 0) n FROM jobs WHERE kind = 'lssd' AND paid = 0")!.n : null,
     });
   });
   /** What's been typed before, newest first, so it only needs typing once. */
@@ -272,15 +275,15 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     saveTow(old.id, job);
     if (old.review === "sent" && !c.get("viewer").manager) {
       run("UPDATE jobs SET review = 'fixed' WHERE id = ?", old.id);
-      return back(c, "/", "Fixed. It's back on the list to post.");
+      return back(c, "/", "Fixed. It's back under Submitted.");
     }
-    return back(c, "/", old.posted ? "Saved. The post on the forum won't change by itself." : "Saved.");
+    return back(c, at(old.posted ? (old.paid ? "paid" : "posted") : old.review === "sent" ? "sent" : "submitted"), old.posted ? "Saved. The post on the forum won't change by itself." : "Saved.");
   });
   app.post("/tows/:id{[0-9]+}/posted", (c) => {
     const job = find(c);
     if (!job) return c.notFound();
     run("UPDATE jobs SET posted = ?, review = '', review_note = '' WHERE id = ?", job.posted ? 0 : 1, job.id);
-    return back(c, "/", job.posted ? "Back on the list to post." : "Marked as posted.");
+    return back(c, "/", job.posted ? "Back under Submitted." : "Marked as posted.");
   });
   app.post("/tows/:id{[0-9]+}/back", async (c) => {
     const job = find(c), note = cut((await body(c)).note, 500);
@@ -295,13 +298,13 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     if (!job) return c.notFound();
     // If they got their fix in first, it stays marked as fixed.
     run("UPDATE jobs SET review = '', review_note = '' WHERE id = ? AND review = 'sent'", job.id);
-    return back(c, "/", "Taken back.");
+    return back(c, at("sent"), "Taken back. It's under Submitted.");
   });
   app.post("/tows/:id{[0-9]+}/paid", (c) => {
     const job = find(c);
     if (!job) return c.notFound();
     run("UPDATE jobs SET paid = ? WHERE id = ?", job.paid ? 0 : 1, job.id);
-    return back(c, "/", `${money(job.amount)} from ${views.day(job.day)} is ${job.paid ? "back to not paid" : "paid"}.`);
+    return back(c, at(job.paid ? "paid" : "posted"), `${money(job.amount)} from ${views.day(job.day)} is ${job.paid ? "back to not paid" : "paid"}.`);
   });
   app.post("/tows/:id{[0-9]+}/delete", (c) => {
     const job = find(c);

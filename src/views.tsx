@@ -10,7 +10,7 @@ export interface Shell { path: string; viewer: Viewer; flash: Flash | null; vers
 
 export const day = (iso: string): string => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
-const nav = (viewer: Viewer): [string, string][] => [["/", "Tows"], ["/vehicles", "Vehicles"], ["/billing", "Billing"], ["/drivers", "Drivers"], ...(viewer.settings ? [["/settings", "Settings"] as [string, string]] : [])];
+const nav = (viewer: Viewer): [string, string][] => [["/", "Tows"], ["/vehicles", "Vehicles"], ...(viewer.manager ? [["/billing", "Billing"] as [string, string]] : []), ["/drivers", "Drivers"], ...(viewer.settings ? [["/settings", "Settings"] as [string, string]] : [])];
 
 const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, title, children }) => (
   <html lang="en">
@@ -82,37 +82,34 @@ const SendBack: FC<{ job: Partial<Job>; viewer: Viewer }> = ({ job, viewer }) =>
     </form></details>
 );
 
-export const Tows: FC<{ shell: Shell; topic: string; waiting: { job: Job; post: Filled }[]; back: Job[]; posted: Job[]; total: number; unpaid: number; drivers: number; pending: number }> = ({ shell, topic, waiting, back, posted, total, unpaid, drivers, pending }) => (
-  <Page shell={shell} title="Tow reports">
-    <div class="head">
-      <div><h1>Tow reports</h1><p class="muted num">{waiting.length} to post, {back.length ? `${back.length} sent back, ` : ""}{money(unpaid)} not paid yet</p></div>
-      <div class="row">{topic ? <a class="btn" href={topic} target="_blank" rel="noreferrer">Open the tow log</a> : null}<a class="btn primary" href="/tows/new">New report</a></div>
-    </div>
-    {pending ? <p class="gap"><a href="/drivers">{pending} {pending === 1 ? "person" : "people"} waiting</a> to be confirmed as a driver.</p> : null}
-    {drivers ? null : <p class="empty">Start by <a href="/drivers">adding {shell.viewer.manager ? "your drivers" : "yourself as a driver"}</a>.</p>}
-    {waiting.length ? <section><h2>To post</h2>
-      {waiting.map(({ job, post }) => (
+export type Tab = "submitted" | "sent" | "posted" | "paid";
+const TAB_NAMES: Record<Tab, string> = { submitted: "Submitted", sent: "Sent back", posted: "Posted", paid: "Paid" };
+const NOTHING: Record<Tab, string> = { submitted: "No new calls.", sent: "Nothing's been sent back.", posted: "Nothing's waiting to be paid.", paid: "Nothing's been paid yet." };
+export const Tows: FC<{ shell: Shell; tab: Tab; counts: Record<Tab, number>; jobs: { job: Job; post: Filled }[]; topic: string; unpaid: number | null; drivers: number; pending: number }> = ({ shell, tab, counts, jobs, topic, unpaid, drivers, pending }) => {
+  const manager = shell.viewer.manager;
+  return (
+    <Page shell={shell} title="Tow reports">
+      <div class="head">
+        <div><h1>Tow reports</h1>{unpaid === null ? null : <p class="muted num">{money(unpaid)} not paid yet</p>}</div>
+        <div class="row">{topic ? <a class="btn" href={topic} target="_blank" rel="noreferrer">Open the tow log</a> : null}<a class="btn primary" href="/tows/new">New report</a></div>
+      </div>
+      {pending ? <p class="gap"><a href="/drivers">{pending} {pending === 1 ? "person" : "people"} waiting</a> to be confirmed as a driver.</p> : null}
+      {drivers ? null : <p class="empty">Start by <a href="/drivers">adding {manager ? "your drivers" : "yourself as a driver"}</a>.</p>}
+      <nav class="tabs" aria-label="Tow reports">{(Object.keys(TAB_NAMES) as Tab[]).map((name) => <a href={name === "submitted" ? "/" : `/?tab=${name}`} aria-current={name === tab ? "page" : undefined}>{TAB_NAMES[name]} <span class="num">{counts[name]}</span></a>)}</nav>
+      {!jobs.length ? <p class="empty">{NOTHING[tab]}</p> : tab === "submitted" ? jobs.map(({ job, post }) => (
         <Post id={`tow-${job.id}`} title={`${day(job.day)}, ${job.member_name ?? "no driver"}, ${money(job.amount)}`} post={post} after={<SendBack job={job} viewer={shell.viewer} />}
           note={job.review === "fixed" ? `This got fixed. What was asked: ${job.review_note}` : undefined}>
           <form method="post" action={`/tows/${job.id}/posted`}><button class="btn small">Mark posted</button></form><a href={`/tows/${job.id}`}>Edit</a>
         </Post>
-      ))}
-    </section> : drivers ? <p class="empty">Nothing to post.</p> : null}
-    {back.length ? <section><h2>Sent back</h2>
-      <ul class="card list">{back.map((job) => (
-        <li><span><a href={`/tows/${job.id}`}>{day(job.day)}</a> <span class="num">{money(job.amount)}</span><span class="sub">{job.member_name}: {job.review_note}</span></span>
-          {shell.viewer.manager ? <form method="post" action={`/tows/${job.id}/unsend`}><button class="btn small">Take it back</button></form> : <a class="btn small primary" href={`/tows/${job.id}`}>Fix it</a>}</li>
-      ))}</ul>
-    </section> : null}
-    {posted.length ? <section><h2>Posted</h2>
-      <ul class="card list">{posted.map((job) => (
-        <li><span><a href={`/tows/${job.id}`}>{day(job.day)}</a> <span class="num">{money(job.amount)}</span><span class="sub">{[job.member_name, job.detail].filter(Boolean).join(", ")}</span></span>
-          <form method="post" action={`/tows/${job.id}/paid`}><button class={`btn small${job.paid ? "" : " primary"}`} title={job.paid ? "Press to set it back to not paid" : undefined}>{job.paid ? "Paid" : "Mark paid"}</button></form></li>
-      ))}</ul>
-      {total > posted.length ? <p class="muted">{posted.length === total ? "" : `Showing the latest ${posted.length} of ${total}.`} <a href="/?all=1">Show them all</a></p> : null}
-    </section> : null}
-  </Page>
-);
+      )) : <ul class="card list">{jobs.map(({ job }) => (
+        <li><span><a href={`/tows/${job.id}`}>{day(job.day)}</a> <span class="num">{money(job.amount)}</span><span class="sub">{tab === "sent" ? `${job.member_name}: ${job.review_note}` : [job.member_name, job.detail].filter(Boolean).join(", ")}</span></span>
+          {tab === "sent" ? (manager ? <form method="post" action={`/tows/${job.id}/unsend`}><button class="btn small">Take it back</button></form> : <a class="btn small primary" href={`/tows/${job.id}`}>Fix it</a>)
+            : manager ? <form method="post" action={`/tows/${job.id}/paid`}><button class={`btn small${job.paid ? "" : " primary"}`}>{job.paid ? "Not paid" : "Mark paid"}</button></form> : null}</li>
+      ))}</ul>}
+      {counts[tab] > jobs.length ? <p class="muted">Showing the latest {jobs.length} of {counts[tab]}. <a href={`/?tab=${tab}&all=1`}>Show them all</a></p> : null}
+    </Page>
+  );
+};
 
 export interface Used { places: string[]; yards: string[]; services: string[]; deputies: string[] }
 const List: FC<{ id: string; of: string[] }> = ({ id, of }) => <datalist id={id}>{of.map((value) => <option value={value} />)}</datalist>;

@@ -2,7 +2,7 @@
 
 A small staff dashboard for LSSD contract tows (GTA:W).
 
-- **Tow reports:** fill in a call, copy the finished post into the Sheriff's tow log, mark it posted, then mark it paid
+- **Tow reports:** fill in a call, copy the finished post into the Sheriff's tow log, mark it posted, then mark it paid. Each call moves through the Submitted, Sent back, Posted and Paid tabs
 - **Billing:** the billing summary for any dates, and the tow log's first post with the monthly totals
 - **Drivers:** who's on the SD paperwork, and their contact details
 - **Vehicles:** ask for maintenance or insurance. A bot can post it in the channel you pick
@@ -27,9 +27,9 @@ It listens on `127.0.0.1:1139`, so point the web server at that. The web server 
 
 ## Who can do what
 
-The site's open to anybody with the address. They can see, write and edit tow reports, mark them posted or paid, use Billing, and ask for maintenance or insurance. That includes the contact details in the tow log's first post.
+The site's open to anybody with the address. They can see, write and edit tow reports, mark them posted, and ask for maintenance or insurance.
 
-Only you, signed in under **Owner**, can open Settings, confirm, edit or remove drivers, send a report back, or delete one.
+Only you, signed in under **Owner**, can open Billing and Settings, mark calls paid, confirm, edit or remove drivers, send a report back, or delete one.
 
 On your own character, press **This is me**. New reports and requests then start with you picked.
 

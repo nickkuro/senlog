@@ -37,15 +37,15 @@ test("posts fill in, flag gaps and can't be broken by brackets", () => {
   assert.deepEqual(monthsBetween("2026-12-31", "2027-01-01"), ["2026-12", "2027-01"]);
 });
 
-const OWNER_ONLY = ["/tows/1/back", "/tows/1/unsend", "/tows/1/delete", "/drivers", "/drivers/1/me", "/drivers/1/confirm", "/drivers/1/remove", "/settings", "/settings/format/call"];
+const OWNER_ONLY = ["/tows/1/paid", "/billing/paid", "/tows/1/back", "/tows/1/unsend", "/tows/1/delete", "/drivers", "/drivers/1/me", "/drivers/1/confirm", "/drivers/1/remove", "/settings", "/settings/format/call"];
 
 test("anybody can use the site, except what's the owner's", async () => {
   const { db, visitor, staff } = site(), me = await staff(), guest = visitor();
   const row = () => db.prepare("SELECT * FROM jobs WHERE id = 1").get();
   await me.post("/drivers", BEA);
-  for (const path of ["/", "/tows/new", "/billing", "/drivers", "/vehicles"]) assert.equal((await guest.get(path)).status, 200, path);
-  assert.equal((await guest.get("/settings")).headers.get("location"), "/owner");
-  assert.doesNotMatch(await guest.text("/"), /href="\/settings"/);
+  for (const path of ["/", "/tows/new", "/drivers", "/vehicles"]) assert.equal((await guest.get(path)).status, 200, path);
+  for (const path of ["/settings", "/billing"]) assert.equal((await guest.get(path)).headers.get("location"), "/owner", path);
+  assert.doesNotMatch(await guest.text("/"), /href="\/(settings|billing)"|not paid yet/);
   await guest.post("/tows/new", TOW);
   assert.equal(row().detail, "Tow <b>");
   const before = JSON.stringify([row(), db.prepare("SELECT * FROM members").all(), db.prepare("SELECT * FROM settings").all()]);
@@ -56,7 +56,7 @@ test("anybody can use the site, except what's the owner's", async () => {
   // Sent back, then fixed by whoever gets to it.
   await me.post("/tows/1/posted"); await me.post("/tows/1/back", { note: "Add the <plate>" });
   assert.equal(row().posted, 0);
-  assert.match(await guest.text("/tows/1"), /Add the &lt;plate&gt;/); assert.match(await guest.text("/"), /Fix it/);
+  assert.match(await guest.text("/tows/1"), /Add the &lt;plate&gt;/); assert.match(await guest.text("/?tab=sent"), /Fix it/); assert.doesNotMatch(await guest.text("/"), /Dep. Fox/);
   await guest.post("/tows/1", { ...TOW, target: "Bison" });
   assert.deepEqual([row().review, row().target], ["fixed", "Bison"]);
   assert.match(await me.text("/"), /This got fixed/);
@@ -97,20 +97,21 @@ test("a tow goes from a report to a posted, paid call", async () => {
   await me.post("/tows/1", plain);
   assert.equal(row().amount, 3500);
   await me.post("/tows/1/posted");
-  assert.match(await me.text("/"), /Nothing to post/);
+  assert.match(await me.text("/"), /No new calls/); assert.match(await me.text("/?tab=posted"), /Mark paid/);
   await me.post("/billing/paid", { from: "2026-12-01", to: "2026-12-14" });
   assert.equal(row().paid, 1);
+  assert.match(await me.text("/?tab=paid"), /Not paid/); assert.match(await me.text("/?tab=posted"), /waiting to be paid/);
   await me.post("/tows/1/paid");
   assert.equal(row().paid, 0);
   await me.post("/drivers/1/remove");
-  assert.match(await me.text("/"), /Bea Tow/, "old tows keep the name");
+  assert.match(await me.text("/?tab=posted"), /Bea Tow/, "old tows keep the name");
   assert.equal((await me.post("/tows/1", plain)).status, 303, "and can still be edited");
   await me.post("/tows/1/posted");
   await me.post("/settings/format/call", { body: "Hi {{driver}}\r\n{{bill}}" });
   assert.match(await me.text("/"), /Hi Bea Tow\n\$3,500/);
   await me.post("/settings/format/call", { reset: "1" });
   assert.match(await me.text("/"), /LSSD Authorizing Employee/);
-  for (const path of ["/", "/tows/new", "/tows/1", "/billing", "/drivers", "/settings"]) {
+  for (const path of ["/", "/?tab=sent", "/?tab=posted", "/?tab=paid", "/?tab=constructor", "/tows/new", "/tows/1", "/billing", "/drivers", "/settings"]) {
     const response = await me.get(path);
     assert.equal(response.status, 200, path);
     assert.doesNotMatch(await response.text(), /—| style="/, path);
