@@ -100,7 +100,7 @@ export function fill(db: DB, body: string, rates: TowRates, options: { job?: Job
     if (!text) missing.add(what);
     return text || stand;
   };
-  const crew = db.prepare("SELECT * FROM members WHERE sd_role <> '' AND left_at IS NULL ORDER BY name").all() as Driver[];
+  const crew = db.prepare("SELECT * FROM members WHERE sd_role <> '' AND pending = 0 AND left_at IS NULL ORDER BY name").all() as Driver[];
   const owner = crew.find((member) => member.sd_role === "owner");
   const contact = (member: Driver): string =>
     `${plain(member.name)} - ${need(member.phone, "PHONE", `${member.name}'s phone`)} - ${need(member.email, "EMAIL", `${member.name}'s email`)} [ooc]${need(member.forum, "FORUM ACCOUNT", `${member.name}'s forum account`)}[/ooc]`;

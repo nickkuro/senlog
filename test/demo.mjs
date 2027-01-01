@@ -16,8 +16,7 @@ tow.run(day(33), 3, "Grapeseed", "Abandoned car", 3000, 0, "Emperor, 46EEK", "De
 tow.run(day(6), 2, "Harmony, the truck stop", "Impound after an arrest", 3000, 0, "Bison, 61HGT", "Dep. Ortega", 0, 1);
 tow.run(day(3), 3, "Route 68, by the diner", "Impound after a traffic stop", 3000, 0, "Rancher XL, 29KLP", "Dep. Ortega", 0, 0);
 tow.run(day(1), 2, "Alamo Sea, north shore", "Pulled out of the water", 3400, 1, "", "Sgt. Boyle", 0, 0);
-db.prepare("UPDATE members SET discord_id = '100000000000000003' WHERE id = 3").run();
-db.prepare("INSERT INTO discord_accounts (id, name, seen_at) VALUES ('100000000000000003','earl.w','x'), ('100000000000000002','rosa_t','y')").run();
+db.prepare("INSERT INTO members (name, phone, forum, self_added, pending, join_code, joined_at) VALUES ('Lou Pickett','5550104','Player4',1,1,'K7M-2QX','x')").run();
 tow.run(day(2), 3, "Grapeseed, the feed store", "Abandoned car", 3000, 0, "Emperor", "Dep. Ortega", 0, 0);
 db.prepare("UPDATE jobs SET review = 'sent', review_note = 'The plate is missing. Add it if you have it.' WHERE id = 5").run();
 const ask = db.prepare("INSERT INTO vehicle_requests (kind, member_id, vehicle, plate, note, done, channel_id, message_id, created_at) VALUES (?,?,?,?,?,?,'1','1',?)");

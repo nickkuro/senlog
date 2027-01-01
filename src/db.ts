@@ -25,8 +25,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS templates (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT NOT NULL, body TEXT NOT NULL);
--- Everybody who's signed in with Discord, so a manager can pick who they are.
-CREATE TABLE IF NOT EXISTS discord_accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, seen_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vehicle_requests (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id),
   vehicle TEXT NOT NULL, plate TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
@@ -37,18 +35,17 @@ CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner INTEGER NOT NULL
 
 /** Columns added since a database might have been made. */
 const ADDED: [table: string, column: string, type: string][] = [
-  ["members", "discord_id", "TEXT NOT NULL DEFAULT ''"],
   ["members", "self_added", "INTEGER NOT NULL DEFAULT 0"],
-  // A hash of the code a driver signs in with, if they've been given one.
-  ["members", "login_code", "TEXT NOT NULL DEFAULT ''"],
+  // Added themselves, and the code they have to post before they count as a driver.
+  ["members", "pending", "INTEGER NOT NULL DEFAULT 0"],
+  ["members", "join_code", "TEXT NOT NULL DEFAULT ''"],
   ["sessions", "discord_id", "TEXT"],
-  ["sessions", "member_id", "INTEGER"],
   ["jobs", "review", "TEXT NOT NULL DEFAULT ''"],
   ["jobs", "review_note", "TEXT NOT NULL DEFAULT ''"],
 ];
 
-/** owner_member is the character whoever holds the manager key plays. It's picked on the Drivers page. */
-export const SETTING_DEFAULTS = { owner_member: "", tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "", role_signin: "Truck Driver", role_tow: "Tow Truck Driver" } as const;
+/** owner_member is the character whoever holds the owner key plays. It's picked on the Drivers page. */
+export const SETTING_DEFAULTS = { owner_member: "", tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "" } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
 export function openDatabase(path: string): DB {
@@ -74,19 +71,17 @@ export function setSetting(db: DB, key: SettingKey, value: string): void {
   db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
 }
 
-export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; discord_id: string; self_added: number; login_code: string; left_at: string | null }
+export interface Driver { id: number; name: string; phone: string; email: string; forum: string; sd_role: "" | "owner" | "manager" | "employee"; self_added: number; pending: number; join_code: string; left_at: string | null }
 /** One contract tow. */
 export interface Job {
   id: number; day: string; member_id: number | null; place_from: string; place_to: string; detail: string; amount: number;
   city: number; recovery: number; target: string; deputy: string; paid: number; posted: number;
-  /** "sent" is back with the driver for edits. "fixed" is back from them. */
+  /** "sent" needs fixing. "fixed" has been. */
   review: "" | "sent" | "fixed"; review_note: string;
-  member_name?: string | null; 
-  /** Whether the driver has a way to sign in and see it. */
-  can_open?: number;
+  member_name?: string | null;
 }
 export interface VehicleRequest {
   id: number; kind: "maintenance" | "insurance" | "both"; member_id: number; vehicle: string; plate: string; note: string; done: number;
   /** Where the bot posted it. Blank if it hasn't been. */
-  channel_id: string; message_id: string; created_at: string; member_name: string; discord_id: string;
+  channel_id: string; message_id: string; created_at: string; member_name: string;
 }

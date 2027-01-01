@@ -6,7 +6,7 @@ export interface Config {
   port: number;
   databasePath: string;
   ownerKey: string;
-  /** Driver sign-in. Without it, only the key works. */
+  /** The Discord app, for the owner's sign-in and the bot's invite link. */
   discord: { clientId: string; clientSecret: string } | null;
   /** The bot that posts vehicle requests. */
   botToken: string | null;

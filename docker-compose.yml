@@ -11,7 +11,7 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in the stack environment}
       OWNER_KEY: ${OWNER_KEY:?set OWNER_KEY in the stack environment}
-      # Both from the Discord developer portal. Drivers can sign in once they're set.
+      # Optional, both from the Discord developer portal.
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       # The bot that posts vehicle requests, from the same Discord app.
