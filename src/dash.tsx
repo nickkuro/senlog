@@ -36,9 +36,9 @@ export const Overview: FC<{ shell: Shell; stats: { crew: number; jobs: number; u
       <div class="head"><h1>Good to see you, {viewer.name.split(" ")[0]}</h1><a class="btn primary" href="/dashboard/jobs/new">Log a job</a></div>
       <div class="tiles">
         <a class="tile" href="/dashboard/jobs"><b class="num">{stats.jobs}</b><span>Jobs this month</span></a>
-        <a class="tile amber" href="/dashboard/jobs?show=unpaid"><b class="num">{money(stats.unpaid)}</b><span>Billed, not paid yet</span></a>
-        <a class="tile olive" href="/dashboard/roster"><b class="num">{stats.crew}</b><span>On the roster</span></a>
-        <a class="tile asphalt" href="/dashboard/fleet"><b class="num">{stats.ready} of {stats.fleet}</b><span>Vehicles ready to roll</span></a>
+        <a class="tile yellow" href="/dashboard/jobs?show=unpaid"><b class="num">{money(stats.unpaid)}</b><span>Billed, not paid yet</span></a>
+        <a class="tile white" href="/dashboard/roster"><b class="num">{stats.crew}</b><span>On the roster</span></a>
+        <a class="tile grey" href="/dashboard/fleet"><b class="num">{stats.ready} of {stats.fleet}</b><span>Vehicles ready to roll</span></a>
       </div>
       <div class="two">
         <section><h2>Latest jobs</h2>{jobs.length ? <JobTable jobs={jobs} viewer={viewer} /> : <p class="empty">No jobs logged yet. The first one starts the list.</p>}</section>
