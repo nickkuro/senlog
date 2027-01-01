@@ -6,7 +6,6 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { FC } from "hono/jsx";
-import { LOGO } from "./art.js";
 import { SESSION_DAYS, endSession, newCode, readViewer, sameSecret, startSession, type Viewer } from "./auth.js";
 import type { Config } from "./config.js";
 import { SETTING_DEFAULTS, getSetting, setSetting, type DB, type Driver, type Job, type SettingKey, type VehicleRequest } from "./db.js";
@@ -17,7 +16,7 @@ import * as views from "./views.js";
 import type { Flash, Shell } from "./views.js";
 
 const ASSETS = fileURLToPath(new URL("../assets/", import.meta.url));
-const TYPES: Record<string, string> = { ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
+const TYPES: Record<string, string> = { ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png" };
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 type Env = { Variables: { viewer: Viewer } };
@@ -40,8 +39,8 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   const cookie = { path: "/", httpOnly: true, sameSite: "Lax", secure } as const;
 
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
-  for (const name of ["site.css", "site.js", "grain.svg", "zilla-slab-latin-700-normal.woff2", "public-sans-latin-wght-normal.woff2"]) files.set(name, new Uint8Array(readFileSync(join(ASSETS, name))));
-  const version = createHash("sha256").update(files.get("site.css")!).update(files.get("site.js")!).digest("hex").slice(0, 10);
+  for (const name of ["site.css", "site.js", "grain.svg", "logo.png", "zilla-slab-latin-700-normal.woff2", "public-sans-latin-wght-normal.woff2"]) files.set(name, new Uint8Array(readFileSync(join(ASSETS, name))));
+  const version = createHash("sha256").update(files.get("site.css")!).update(files.get("site.js")!).update(files.get("logo.png")!).digest("hex").slice(0, 10);
 
   // ---- Helpers ----------------------------------------------------------
   const all = <T,>(sql: string, ...args: unknown[]): T[] => db.prepare(sql).all(...args) as T[];
@@ -93,7 +92,6 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     if (!c.req.path.startsWith("/assets/")) c.header("Cache-Control", "no-store");
   });
   app.get("/healthz", (c) => c.text("ok"));
-  app.get("/assets/logo.svg", (c) => c.body(LOGO, 200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" }));
   app.get("/assets/:name", (c) => {
     const file = files.get(c.req.param("name"));
     return file ? c.body(file, 200, { "Content-Type": TYPES[extname(c.req.param("name"))]!, "Cache-Control": "public, max-age=31536000, immutable" }) : c.notFound();

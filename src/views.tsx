@@ -20,7 +20,7 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
       <title>{`${title} | Senora Logistics`}</title>
       <meta name="color-scheme" content="dark" />
       <meta name="robots" content="noindex" />
-      <link rel="icon" href="/assets/logo.svg" type="image/svg+xml" />
+      <link rel="icon" href={`/assets/logo.png?v=${shell.version}`} type="image/png" />
       <link rel="stylesheet" href={`/assets/site.css?v=${shell.version}`} />
       <script type="module" src={`/assets/site.js?v=${shell.version}`} />
     </head>
@@ -30,7 +30,7 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
       <header class="mast">
         <div class="wrap">
           <div class="top">
-            <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="42" height="42" /><span>Senora Logistics</span></a>
+            <a class="brand" href="/"><img src={`/assets/logo.png?v=${shell.version}`} alt="" width="42" height="42" /><span>Senora Logistics</span></a>
             {shell.viewer.manager ? <form method="post" action="/signout"><button class="linkish">Sign out</button></form> : <a class="linkish" href="/owner">Owner</a>}
           </div>
           <nav aria-label="Main">{nav(shell.viewer).map(([href, label]) => <a href={href} aria-current={shell.path === href || shell.path.startsWith(href === "/" ? "/tows" : `${href}/`) ? "page" : undefined}>{label}</a>)}</nav>
