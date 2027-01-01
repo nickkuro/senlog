@@ -6,7 +6,7 @@ import { lssdBill } from "../dist/jobs.js";
 import { site } from "./helpers.mjs";
 
 const RATES = { base: 3000, city: 1000, recovery: 500, cap: 4000 };
-const SETTINGS = { tow_base: "3,000", tow_city: "1000", tow_recovery: "500", tow_cap: "4000", contract_start: "2026-11-22", topic_url: "" };
+const SETTINGS = { tow_base: "3,000", tow_city: "1000", tow_recovery: "500", tow_cap: "4000", contract_start: "2026-11-22", topic_url: "", channel_id: "" };
 const TOW = { day: "2026-12-01", member: "1", detail: "Tow <b>", from: "Route 68", to: "Impound", deputy: "Dep. Fox", city: "on" };
 const BEA = { id: "", discord_id: "", name: "Bea Tow", phone: "111", email: "b@c", forum: "BeaT", sd_role: "employee" };
 
@@ -120,7 +120,7 @@ test("a driver sees their own tows, and only edits one that's sent back", async 
 
   // Nothing a manager can do is open to a driver.
   for (const path of ["/tows/new", "/tows/1", "/billing", "/drivers", "/settings"]) assert.equal((await bea.get(path)).status, 403, path);
-  for (const path of ["/tows/new", "/tows/1", "/tows/1/paid", "/tows/1/posted", "/tows/1/back", "/tows/1/unsend", "/tows/1/delete", "/billing/paid", "/drivers", "/drivers/link", "/drivers/1/remove", "/settings", "/settings/format/call"]) assert.equal((await bea.post(path, TOW)).status, 403, path);
+  for (const path of ["/tows/new", "/tows/1", "/tows/1/paid", "/tows/1/posted", "/tows/1/back", "/tows/1/unsend", "/tows/1/delete", "/billing/paid", "/drivers", "/drivers/link", "/drivers/1/remove", "/settings", "/settings/format/call", "/vehicles/1/done", "/vehicles/1/post"]) assert.equal((await bea.post(path, TOW)).status, 403, path);
   await bea.post("/mine/1", { ...TOW, detail: "Sneaky" });
   assert.equal(row(1).detail, "Beas tow", "not sent back, so it's locked");
 
@@ -159,6 +159,60 @@ test("Discord sign-in only finishes in the browser that started it", async () =>
   assert.equal((await site().visitor().get("/auth/discord")).status, 404, "off until it's set up");
 });
 
+test("only the owner's Discord account can open Settings", async () => {
+  const { db, staff, driver } = site({ ...DISCORD, ownerDiscordId: ID });
+  const key = await staff(), other = await driver(OTHER, "other"), nick = await driver(ID, "nick");
+  assert.equal((await nick.get("/settings")).status, 200);
+  assert.equal((await nick.get("/billing")).status, 200);
+  assert.match(await nick.text("/"), /href="\/settings"/);
+  assert.doesNotMatch(await key.text("/"), /href="\/settings"/);
+  for (const who of [key, other]) {
+    assert.equal((await who.get("/settings")).status, 403);
+    for (const path of ["/settings", "/settings/format/call"]) assert.equal((await who.post(path, { ...SETTINGS, body: "x" })).status, 403);
+  }
+  assert.equal(db.prepare("SELECT count(*) n FROM settings").get().n, 0);
+});
+
+test("vehicle requests go to the channel, and update when they're done", async () => {
+  const CHANNEL = "323456789012345678", real = globalThis.fetch, sent = [];
+  let status = 200;
+  const { db, staff, driver } = site({ ...DISCORD, botToken: "secret" });
+  const me = await staff(), bea = await driver(ID, "bea"), cy = await driver(OTHER, "cy");
+  assert.equal((await cy.get("/vehicles")).status, 303, "not linked");
+  await me.post("/drivers", { ...BEA, discord_id: ID }); await me.post("/drivers", { ...BEA, name: "Cy Tow", discord_id: OTHER });
+  const row = (id) => db.prepare("SELECT * FROM vehicle_requests WHERE id = ?").get(id), ask = { kind: "insurance", member: "1", vehicle: "Flatbed *x*", plate: "sn04", note: "@everyone <b>" };
+  globalThis.fetch = async (url, init) => { sent.push({ url: String(url), method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) }); return status === 200 ? Response.json({ id: "99" }) : new Response("no", { status }); };
+  try {
+    await bea.post("/vehicles", ask);
+    assert.equal(sent.length, 0); assert.equal(row(1).message_id, "", "kept even with nowhere to post it");
+    await me.post("/settings", { ...SETTINGS, channel_id: "general" });
+    assert.equal(sent.length, 0);
+    await me.post("/settings", { ...SETTINGS, channel_id: `https://discord.com/channels/423456789012345678/${CHANNEL}` });
+    assert.equal(sent.pop().url, `https://discord.com/api/v10/channels/${CHANNEL}/messages`);
+    await me.post("/settings", { ...SETTINGS, channel_id: CHANNEL });
+    assert.equal(sent.length, 0, "only says hello once");
+
+    await me.post("/vehicles/1/post");
+    const post = sent.pop(), embed = post.body.embeds[0];
+    assert.equal(post.auth, "Bot secret"); assert.deepEqual(post.body.allowed_mentions, { parse: [] });
+    assert.equal(embed.title, "Insurance request");
+    assert.deepEqual(embed.fields.map((field) => field.value), ["Flatbed \\*x\\*", "SN04", `Bea Tow (<@${ID}>)`, "@everyone \\<b\\>"]);
+    await me.post("/vehicles/1/done");
+    assert.deepEqual([sent[0].method, sent[0].url.endsWith("/messages/99"), sent.pop().body.embeds[0].title], ["PATCH", true, "Done: Insurance request"]);
+
+    status = 403;
+    await bea.post("/vehicles", ask);
+    assert.match(await bea.text("/vehicles"), /didn&#39;t post in Discord/);
+    assert.match(await me.text("/vehicles"), /Not posted in Discord/);
+    status = 200;
+    assert.equal((await bea.post("/vehicles", { ...ask, member: "2" })).status, 400, "can't ask as somebody else");
+    assert.equal((await bea.post("/vehicles", { ...ask, vehicle: "" })).status, 400);
+    assert.doesNotMatch(await cy.text("/vehicles"), /<strong>Flatbed/, "sees only their own");
+    for (let i = 0; i < 8; i++) await bea.post("/vehicles", ask);
+    assert.equal((await bea.post("/vehicles", ask)).status, 429);
+  } finally { globalThis.fetch = real; }
+});
+
 test("there's one registered owner, and nobody without a name", async () => {
   const { db, staff } = site();
   const me = await staff(), count = () => db.prepare("SELECT count(*) n FROM members").get().n;
@@ -181,5 +235,7 @@ test("bad configuration stops it starting", () => {
   assert.throws(() => loadConfig({ OWNER_KEY: "short" }), /20/);
   assert.throws(() => loadConfig({}), /20/);
   assert.throws(() => loadConfig({ OWNER_KEY, DISCORD_CLIENT_ID: "1" }), /both/);
+  assert.throws(() => loadConfig({ OWNER_KEY, OWNER_DISCORD_ID: "nick" }), /17 to 20/);
+  assert.throws(() => loadConfig({ OWNER_KEY, OWNER_DISCORD_ID: "1".repeat(18) }), /needs/);
   assert.equal(loadConfig({ OWNER_KEY, PUBLIC_URL: "senlog.example/" }).publicUrl, "https://senlog.example");
 });

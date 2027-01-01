@@ -2,7 +2,7 @@
 import { serve } from "@hono/node-server";
 import { setSetting } from "../dist/db.js";
 import { KEY, site } from "./helpers.mjs";
-const { db, app } = site({ publicUrl: "http://localhost:8099", discord: { clientId: "demo", clientSecret: "demo" } });
+const { db, app } = site({ publicUrl: "http://localhost:8099", discord: { clientId: "demo", clientSecret: "demo" }, botToken: "demo", ownerDiscordId: "100000000000000009" });
 const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const driver = db.prepare("INSERT INTO members (name, phone, email, forum, sd_role, joined_at) VALUES (?,?,?,?,?,'x')");
 driver.run("Dale Hutchins", "5550101", "dale@example.com", "Player1", "owner");
@@ -18,4 +18,8 @@ db.prepare("UPDATE members SET discord_id = '100000000000000003' WHERE id = 3").
 db.prepare("INSERT INTO discord_accounts (id, name, seen_at) VALUES ('100000000000000003','earl.w','x'), ('100000000000000002','rosa_t','y')").run();
 tow.run(day(2), 3, "Grapeseed, the feed store", "Abandoned car", 3000, 0, "Emperor", "Dep. Ortega", 0, 0);
 db.prepare("UPDATE jobs SET review = 'sent', review_note = 'The plate is missing. Add it if you have it.' WHERE id = 5").run();
+const ask = db.prepare("INSERT INTO vehicle_requests (kind, member_id, vehicle, plate, note, done, channel_id, message_id, created_at) VALUES (?,?,?,?,?,?,'1','1',?)");
+ask.run("maintenance", 2, "Flatbed", "SN05", "", 1, new Date(Date.now() - 6 * 864e5).toISOString());
+ask.run("insurance", 2, "Phantom", "SN01", "Runs out Sunday.", 0, new Date(Date.now() - 864e5).toISOString());
+setSetting(db, "channel_id", "300000000000000001");
 serve({ fetch: app.fetch, port: 8099, hostname: "127.0.0.1" }, () => console.log(`http://localhost:8099, owner key: ${KEY}`));

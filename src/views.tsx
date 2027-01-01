@@ -1,6 +1,7 @@
 import type { FC, PropsWithChildren } from "hono/jsx";
 import type { Viewer } from "./auth.js";
-import type { Driver, Job, SettingKey } from "./db.js";
+import type { Driver, Job, SettingKey, VehicleRequest } from "./db.js";
+import { KINDS } from "./discord.js";
 import { PLACEHOLDERS, type Filled, type Period, type Template } from "./forum.js";
 import { money, type TowRates } from "./jobs.js";
 
@@ -9,7 +10,9 @@ export interface Shell { path: string; viewer: Viewer | null; flash: Flash | nul
 
 export const day = (iso: string): string => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
-const NAV = [["/", "Tow reports"], ["/billing", "Billing"], ["/drivers", "Drivers"], ["/settings", "Settings"]] as const;
+const nav = (viewer: Viewer): [string, string][] => viewer.manager
+  ? [["/", "Tows"], ["/vehicles", "Vehicles"], ["/billing", "Billing"], ["/drivers", "Drivers"], ...(viewer.settings ? [["/settings", "Settings"] as [string, string]] : [])]
+  : [["/mine", "My reports"], ["/vehicles", "Vehicles"]];
 
 const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, title, children }) => (
   <html lang="en">
@@ -31,7 +34,7 @@ const Page: FC<PropsWithChildren<{ shell: Shell; title: string }>> = ({ shell, t
             <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="42" height="42" /><span>Senora Logistics</span></a>
             {shell.viewer ? <form method="post" action="/signout"><button class="linkish">Sign out</button></form> : null}
           </div>
-          {shell.viewer?.manager ? <nav aria-label="Main">{NAV.map(([href, label]) => <a href={href} aria-current={shell.path === href || (href === "/" && shell.path.startsWith("/tows")) ? "page" : undefined}>{label}</a>)}</nav> : null}
+          {shell.viewer ? <nav aria-label="Main">{nav(shell.viewer).map(([href, label]) => <a href={href} aria-current={shell.path === href || shell.path.startsWith(href === "/" ? "/tows" : `${href}/`) ? "page" : undefined}>{label}</a>)}</nav> : null}
         </div>
       </header>
       <div class="hazard" aria-hidden="true" />
@@ -57,8 +60,8 @@ export const SignIn: FC<{ shell: Shell; problem: string | null; discord: boolean
     <Page shell={shell} title="Sign in">
       <div class="narrow"><h1>Sign in</h1><Problem text={problem} />
         {discord ? <>
-          <section class="card"><h2>Drivers</h2><p>See your tow reports, and fix any that got sent back.</p><a class="btn primary" href="/auth/discord">Sign in with Discord</a></section>
-          <details class="card" open={Boolean(problem)}><summary>Managers</summary>{key}</details>
+          <section class="card"><p>See your tow reports, or ask for maintenance or insurance on a vehicle.</p><a class="btn primary" href="/auth/discord">Sign in with Discord</a></section>
+          <details class="card" open={Boolean(problem)}><summary>Use the manager key</summary>{key}</details>
         </> : <div class="card">{key}</div>}
       </div>
     </Page>
@@ -163,6 +166,38 @@ export const Mine: FC<{ shell: Shell; names: string[]; reports: { job: Job; post
   </Page>
 );
 
+export const Vehicles: FC<{ shell: Shell; people: Driver[]; open: VehicleRequest[]; done: VehicleRequest[]; known: string[]; values: Record<string, string>; problem: string | null; canPost: boolean }> = ({ shell, people, open, done, known, values, problem, canPost }) => {
+  const manager = shell.viewer!.manager;
+  const Row: FC<{ request: VehicleRequest }> = ({ request }) => (
+    <li><span><strong>{request.vehicle}</strong>{request.plate ? <span class="num">, {request.plate}</span> : null}
+      <span class="sub">{KINDS[request.kind]}, {manager || people.length > 1 ? `${request.member_name}, ` : ""}{day(request.created_at.slice(0, 10))}</span>
+      {request.note ? <span class="sub note">{request.note}</span> : null}
+      {manager && !request.done && !request.message_id ? <span class="sub">Not posted in Discord</span> : null}</span>
+      {manager ? <div class="row">{canPost && !request.done && !request.message_id ? <form method="post" action={`/vehicles/${request.id}/post`}><button class="btn small">Post it</button></form> : null}
+        <form method="post" action={`/vehicles/${request.id}/done`}><button class={`btn small${request.done ? "" : " primary"}`}>{request.done ? "Reopen" : "Mark done"}</button></form></div>
+        : <span class={`tag ${request.done ? "ok" : ""}`}>{request.done ? "Done" : "Waiting"}</span>}</li>
+  );
+  return (
+    <Page shell={shell} title="Vehicles">
+      <h1>Vehicles</h1><Problem text={problem} />
+      {people.length ? <details class="card" open={!manager || Boolean(problem)}><summary>Ask for maintenance or insurance</summary>
+        <form class="stack" method="post" action="/vehicles">
+          <div class="fields">
+            <label class="f">What does it need?<select name="kind">{Object.entries(KINDS).map(([key, label]) => <option value={key} selected={values.kind === key}>{label}</option>)}</select></label>
+            {people.length > 1 ? <label class="f">Who's asking?<select name="member" required><option value="">Pick somebody</option>{people.map((person) => <option value={String(person.id)} selected={values.member === String(person.id)}>{person.name}</option>)}</select></label> : <input type="hidden" name="member" value={String(people[0]!.id)} />}
+            <label class="f">Vehicle<input name="vehicle" required maxlength={60} list="vehicles" value={values.vehicle} /></label>
+            <label class="f">Plate<input name="plate" maxlength={12} value={values.plate} /></label>
+          </div>
+          <label class="f">Anything else?<textarea class="note" name="note" maxlength={500}>{values.note}</textarea></label>
+          <List id="vehicles" of={known} />
+          <div><button class="btn primary">Send request</button></div>
+        </form></details> : <p class="empty">Add somebody on the <a href="/drivers">Drivers</a> page first.</p>}
+      <section><h2>{manager ? "Waiting" : "Your requests"}</h2>{open.length + (manager ? 0 : done.length) ? <ul class="card list">{(manager ? open : [...open, ...done]).map((request) => <Row request={request} />)}</ul> : <p class="empty">{manager ? "Nothing waiting." : "You haven't asked for anything yet."}</p>}</section>
+      {manager && done.length ? <details class="card"><summary>Done ({done.length})</summary><ul class="list flush">{done.map((request) => <Row request={request} />)}</ul></details> : null}
+    </Page>
+  );
+};
+
 export const NotLinked: FC<{ shell: Shell; name: string }> = ({ shell, name }) => (
   <Page shell={shell} title="Not linked yet"><h1>You're not linked yet</h1><p>You're signed in to Discord as <strong>{name}</strong>. Ask a manager to link you to your character, then reload this page.</p><a class="btn" href="/mine">Reload</a></Page>
 );
@@ -182,7 +217,7 @@ export interface Account { id: string; name: string }
 export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[]; discord: boolean }> = ({ shell, drivers, accounts, discord }) => (
   <Page shell={shell} title="Drivers">
     <div class="head"><div><h1>Drivers</h1><p class="muted">These details go in the tow log's first post.</p></div></div>
-    {discord ? null : <p class="gap">Discord sign-in is off. <a href="/settings">How to turn it on</a></p>}
+    {discord ? null : <p class="gap">Discord sign-in is off.{shell.viewer!.settings ? <> <a href="/settings">How to turn it on</a></> : null}</p>}
     {(() => { const strangers = accounts.filter((account) => !drivers.some((driver) => driver.discord_id === account.id)); return strangers.length ? <section><h2>Signed in, not linked yet</h2>
       <ul class="card list">{strangers.map((account) => <li><span><strong>{account.name}</strong><span class="sub num">{account.id}</span></span>
         <form class="row" method="post" action="/drivers/link"><input type="hidden" name="discord_id" value={account.id} /><select name="member" required aria-label={`Who ${account.name} plays`}><option value="">Pick a character</option>{drivers.filter((driver) => !driver.discord_id).map((driver) => <option value={String(driver.id)}>{driver.name}</option>)}</select><button class="btn small primary">Link</button></form></li>)}</ul></section> : null; })()}
@@ -205,17 +240,20 @@ export const Drivers: FC<{ shell: Shell; drivers: Driver[]; accounts: Account[];
   </Page>
 );
 
-export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[]; discord: boolean; redirect: string }> = ({ shell, values, templates, discord, redirect }) => {
+export const Settings: FC<{ shell: Shell; values: Record<SettingKey, string>; templates: Template[]; discord: boolean; redirect: string; invite: string | null; bot: boolean; locked: boolean }> = ({ shell, values, templates, discord, redirect, invite, bot, locked }) => {
   const Rate: FC<{ name: SettingKey; label: string }> = ({ name, label }) => <label class="f">{label}<input name={name} inputmode="numeric" required maxlength={12} value={values[name]} /></label>;
   return (
     <Page shell={shell} title="Settings">
       <h1>Settings</h1>
+      {locked ? null : <p class="gap">Anybody with the manager key can open this page. Set OWNER_DISCORD_ID to your Discord user ID where the site runs, and only you can.</p>}
       <form class="card stack" method="post" action="/settings">
         <div class="fields"><Rate name="tow_base" label="Base rate ($)" /><Rate name="tow_city" label="City callout ($)" /><Rate name="tow_recovery" label="Off-road recovery ($)" /><Rate name="tow_cap" label="Most a call can bill ($)" /></div>
-        <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label></div>
+        <div class="fields"><label class="f">Contract start date<input type="date" name="contract_start" value={values.contract_start} /></label><label class="f">Link to our tow log topic<input name="topic_url" maxlength={200} value={values.topic_url} placeholder="https://" /></label>
+          <label class="f">Channel for vehicle requests<input name="channel_id" maxlength={200} value={values.channel_id} placeholder="Channel link or ID" /></label></div>
         <div><button class="btn primary">Save</button></div>
       </form>
-      <section class="card"><h2>Driver sign-in</h2>{discord ? <p class="flat">Discord sign-in is on.</p> : <p class="flat">Discord sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}</section>
+      <section class="card"><h2>Discord</h2>{discord ? <p>Sign-in is on.</p> : <p>Sign-in is off. Make an app in the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord developer portal</a>, add <code>{redirect}</code> as a redirect, then set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET where the site runs.</p>}
+        <p class="flat">{bot ? "The bot is set up." : "The bot is off. Copy its token from the same app, and set DISCORD_BOT_TOKEN where the site runs."}{invite ? <> <a href={invite} target="_blank" rel="noreferrer">Add the bot to your server</a></> : null}</p></section>
       <section><h2>Post formats</h2><p class="muted">Only touch these if the Sheriff changes the format.</p>
         {templates.map((template) => (
           <details class="card"><summary>{template.name}</summary>

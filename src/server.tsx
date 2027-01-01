@@ -9,7 +9,7 @@ import type { FC } from "hono/jsx";
 import { LOGO } from "./art.js";
 import { SESSION_DAYS, endSession, readViewer, sameSecret, startSession, type Viewer } from "./auth.js";
 import type { Config } from "./config.js";
-import { SETTING_DEFAULTS, getSetting, setSetting, type DB, type Driver, type Job, type SettingKey } from "./db.js";
+import { SETTING_DEFAULTS, getSetting, setSetting, type DB, type Driver, type Job, type SettingKey, type VehicleRequest } from "./db.js";
 import * as discord from "./discord.js";
 import { DEFAULT_TEMPLATES, fill, type Template } from "./forum.js";
 import { lssdBill, money, type TowRates } from "./jobs.js";
@@ -100,7 +100,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   });
   app.use(bodyLimit({ maxSize: 200_000 }));
   app.use(async (c, next) => {
-    c.set("viewer", readViewer(db, getCookie(c, COOKIE), key));
+    c.set("viewer", readViewer(db, getCookie(c, COOKIE), key, config.ownerDiscordId));
     // A form on somebody else's site can't act for whoever's signed in here.
     if (c.req.method === "POST" && c.req.header("origin") !== origin) return message(c, 403, "That didn't come from here", "Go back, reload the page and try again.");
     return next();
@@ -206,8 +206,63 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     run("UPDATE jobs SET review = 'fixed' WHERE id = ?", old.id);
     return back(c, "/mine", "Sent in. A manager will check it.");
   });
+
+  // ---- Maintenance and insurance, for anybody linked ---------------------
+  const REQUESTS = "SELECT r.*, m.name member_name, m.discord_id FROM vehicle_requests r JOIN members m ON m.id = r.member_id";
+  const people = (c: Ctx) => (c.get("viewer")!.manager ? drivers() : own(c));
+  const canPost = () => Boolean(config.botToken && set("channel_id"));
+  const vehiclePage = (c: Ctx, values: Body = {}, problem: string | null = null, status: 200 | 400 | 429 = 200) => {
+    const who = people(c), manager = c.get("viewer")!.manager;
+    if (!manager && !who.length) return c.redirect("/mine", 303);
+    const list = (done: number) => all<VehicleRequest>(`${REQUESTS} WHERE done = ? ${manager ? "" : `AND member_id IN (${who.map(() => "?").join(",")})`} ORDER BY r.id DESC LIMIT 100`, done, ...(manager ? [] : who.map((person) => person.id)));
+    return page(c, views.Vehicles, {
+      people: who, open: list(0), done: list(1), values, problem, canPost: canPost(),
+      known: all<{ vehicle: string }>("SELECT vehicle FROM vehicle_requests GROUP BY vehicle ORDER BY max(id) DESC LIMIT 50").map((row) => row.vehicle),
+    }, status);
+  };
+  /** Posts a saved request, and returns what went wrong if it didn't go through. */
+  const announce = async (id: number): Promise<string | null> => {
+    if (!canPost()) return "There's no channel set for it yet.";
+    try {
+      const channel = set("channel_id"), message = await discord.postRequest(config, channel, one<VehicleRequest>(`${REQUESTS} WHERE r.id = ?`, id)!);
+      run("UPDATE vehicle_requests SET channel_id = ?, message_id = ? WHERE id = ?", channel, message, id);
+      return null;
+    } catch (error) {
+      console.error("[bot]", error);
+      return discord.whyNot(error);
+    }
+  };
+  app.get("/vehicles", (c) => vehiclePage(c));
+  app.post("/vehicles", async (c) => {
+    const form = await body(c), person = people(c).find((item) => String(item.id) === form.member);
+    if (!person) return vehiclePage(c, form, "Pick who's asking.", 400);
+    if (!form.vehicle) return vehiclePage(c, form, "Put in which vehicle it is.", 400);
+    if (!c.get("viewer")!.manager && one<{ n: number }>("SELECT count(*) n FROM vehicle_requests WHERE member_id = ? AND created_at > ?", person.id, new Date(Date.now() - 3_600_000).toISOString())!.n >= 10) return vehiclePage(c, form, "That's a lot of requests at once. Give it an hour.", 429);
+    const id = Number(run("INSERT INTO vehicle_requests (kind, member_id, vehicle, plate, note, created_at) VALUES (?,?,?,?,?,?)", Object.hasOwn(discord.KINDS, form.kind ?? "") ? form.kind : "maintenance", person.id, cut(form.vehicle, 60), cut(form.plate, 12).toUpperCase(), cut(form.note, 500), new Date().toISOString()).lastInsertRowid);
+    const problem = await announce(id);
+    return back(c, "/vehicles", problem ? `Your request is saved, but it didn't post in Discord. ${c.get("viewer")!.manager ? problem : "Let a manager know."}` : "Request sent.", problem ? "bad" : "ok");
+  });
+
   // Everything from here on is for managers.
   app.use(async (c, next) => (c.get("viewer")!.manager ? next() : c.req.method === "GET" && c.req.path === "/" ? c.redirect("/mine", 303) : message(c, 403, "Managers only", "Your own reports are under My reports.")));
+  app.use("/settings/*", async (c, next) => (c.get("viewer")!.settings ? next() : message(c, 403, "Settings are locked", "Only the owner's Discord account can open these.")));
+  app.post("/vehicles/:id{[0-9]+}/post", async (c) => {
+    const request = one<VehicleRequest>(`${REQUESTS} WHERE r.id = ?`, Number(c.req.param("id")));
+    if (!request) return c.notFound();
+    const problem = request.message_id ? null : await announce(request.id);
+    return back(c, "/vehicles", problem ?? "Posted in Discord.", problem ? "bad" : "ok");
+  });
+  app.post("/vehicles/:id{[0-9]+}/done", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!run("UPDATE vehicle_requests SET done = 1 - done WHERE id = ?", id).changes) return c.notFound();
+    const request = one<VehicleRequest>(`${REQUESTS} WHERE r.id = ?`, id)!, text = request.done ? "Marked done." : "Reopened.";
+    if (!request.message_id || !config.botToken) return back(c, "/vehicles", text);
+    try { await discord.updateRequest(config, request); } catch (error) {
+      console.error("[bot]", error);
+      return back(c, "/vehicles", `${text} The post in Discord didn't change, though.`);
+    }
+    return back(c, "/vehicles", text);
+  });
   app.get("/dashboard/*", (c) => c.redirect("/", 303));
 
   // ---- Tow reports ------------------------------------------------------
@@ -333,7 +388,7 @@ export function createApp(config: Config, db: DB): Hono<Env> {
   // ---- Settings ---------------------------------------------------------
   const KEYS = Object.keys(SETTING_DEFAULTS) as SettingKey[];
   app.get("/settings", (c) => page(c, views.Settings, {
-    discord: Boolean(config.discord), redirect: discord.redirectUri(config),
+    discord: Boolean(config.discord), redirect: discord.redirectUri(config), invite: config.discord ? discord.inviteUrl(config) : null, bot: Boolean(config.botToken), locked: Boolean(config.ownerDiscordId),
     values: Object.fromEntries(KEYS.map((name) => [name, set(name)])) as Record<SettingKey, string>,
     templates: DEFAULT_TEMPLATES.map((item) => one<Template>("SELECT * FROM templates WHERE slug = ?", item.slug)!),
   }));
@@ -346,8 +401,21 @@ export function createApp(config: Config, db: DB): Hono<Env> {
     }
     if (form.topic_url && !/^https:\/\/\S+$/.test(form.topic_url)) return back(c, "/settings", "The topic link has to start with https://. Nothing was saved.", "bad");
     if (form.contract_start && !validDay(form.contract_start)) return back(c, "/settings", "That contract date isn't a real date. Nothing was saved.", "bad");
+    if (form.channel_id) {
+      const channel = discord.readChannel(form.channel_id);
+      if (!channel) return back(c, "/settings", "That's not a channel link or ID. Nothing was saved.", "bad");
+      form.channel_id = channel;
+    }
+    const moved = Boolean(form.channel_id) && form.channel_id !== set("channel_id");
     for (const name of KEYS) setSetting(db, name, cut(form[name], 200));
-    return back(c, "/settings", "Saved.");
+    if (!moved) return back(c, "/settings", "Saved.");
+    if (!config.botToken) return back(c, "/settings", "Saved. The bot can't post there until DISCORD_BOT_TOKEN is set.");
+    // Says hello in a new channel, so a mix-up shows now and not on the first request.
+    try { await discord.hello(config, form.channel_id!); } catch (error) {
+      console.error("[bot]", error);
+      return back(c, "/settings", `Saved, but the test message didn't go through. ${discord.whyNot(error)}`, "bad");
+    }
+    return back(c, "/settings", "Saved. The bot just said hello in that channel.");
   });
   app.post("/settings/format/:slug", async (c) => {
     const original = DEFAULT_TEMPLATES.find((item) => item.slug === c.req.param("slug")), form = await body(c);

@@ -14,6 +14,10 @@ services:
       # Both from the Discord developer portal. Drivers can sign in once they're set.
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      # The bot that posts vehicle requests, from the same Discord app.
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # The one Discord user ID that can open Settings.
+      OWNER_DISCORD_ID: ${OWNER_DISCORD_ID:-}
       HOST: 0.0.0.0
       PORT: 8080
       DATABASE_PATH: /app/data/senlog.sqlite

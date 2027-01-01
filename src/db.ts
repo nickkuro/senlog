@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS templates (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT NOT NULL, body TEXT NOT NULL);
 -- Everybody who's signed in with Discord, so a manager can pick who they are.
 CREATE TABLE IF NOT EXISTS discord_accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, seen_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vehicle_requests (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id),
+  vehicle TEXT NOT NULL, plate TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
+  channel_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL);
 `;
 
@@ -38,7 +43,7 @@ const ADDED: [table: string, column: string, type: string][] = [
   ["jobs", "review_note", "TEXT NOT NULL DEFAULT ''"],
 ];
 
-export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "" } as const;
+export const SETTING_DEFAULTS = { tow_base: "3000", tow_city: "0", tow_recovery: "0", tow_cap: "4000", contract_start: "", topic_url: "", channel_id: "" } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 
 export function openDatabase(path: string): DB {
@@ -72,4 +77,9 @@ export interface Job {
   /** "sent" is back with the driver for edits. "fixed" is back from them. */
   review: "" | "sent" | "fixed"; review_note: string;
   member_name?: string | null; discord_id?: string | null;
+}
+export interface VehicleRequest {
+  id: number; kind: "maintenance" | "insurance" | "both"; member_id: number; vehicle: string; plate: string; note: string; done: number;
+  /** Where the bot posted it. Blank if it hasn't been. */
+  channel_id: string; message_id: string; created_at: string; member_name: string; discord_id: string;
 }

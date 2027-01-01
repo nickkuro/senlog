@@ -3,7 +3,7 @@ import { createApp } from "../dist/server.js";
 export const KEY = "test-owner-key-of-some-length";
 /** The real app on a throwaway database, with a browser's worth of cookies. */
 export function site(config = {}, db = openDatabase(":memory:")) {
-  const app = createApp({ publicUrl: "http://localhost:8080", host: "", port: 0, databasePath: "", ownerKey: KEY, discord: null, ...config }, db);
+  const app = createApp({ publicUrl: "http://localhost:8080", host: "", port: 0, databasePath: "", ownerKey: KEY, discord: null, botToken: null, ownerDiscordId: null, ...config }, db);
   const visitor = () => {
     const jar = new Map();
     const send = async (path, init = {}) => {

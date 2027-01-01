@@ -19,8 +19,10 @@ export function startSession(db: DB, key: string, discordId: string | null = nul
   return id;
 }
 export const endSession = (db: DB, id: string, key: string): void => void db.prepare("DELETE FROM sessions WHERE id = ?").run(stored(id, key));
-export interface Viewer { manager: boolean; discordId: string | null }
-export function readViewer(db: DB, id: string | undefined, key: string): Viewer | null {
+export interface Viewer { manager: boolean; settings: boolean; discordId: string | null }
+export function readViewer(db: DB, id: string | undefined, key: string, ownerDiscordId: string | null): Viewer | null {
   const row = id ? db.prepare("SELECT owner, discord_id FROM sessions WHERE id = ? AND expires_at > ?").get(stored(id, key), Date.now()) as { owner: number; discord_id: string | null } | undefined : undefined;
-  return row && (row.owner || row.discord_id) ? { manager: Boolean(row.owner), discordId: row.discord_id } : null;
+  if (!row || (!row.owner && !row.discord_id)) return null;
+  const owner = ownerDiscordId !== null && row.discord_id === ownerDiscordId;
+  return { manager: owner || Boolean(row.owner), settings: ownerDiscordId ? owner : Boolean(row.owner), discordId: row.discord_id };
 }

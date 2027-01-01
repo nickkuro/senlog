@@ -6,6 +6,7 @@ A small staff dashboard for LSSD contract tows (GTA:W).
 - **Billing:** the billing summary for any dates, and the tow log's first post with the monthly totals
 - **Drivers:** who's on the SD paperwork, and their contact details
 - **Drivers can sign in with Discord** to see their own reports, and to edit one that's been sent back to them
+- **Vehicles:** anybody linked can ask for maintenance or insurance, and a bot posts it in the channel you pick
 - **Settings:** tow rates, contract start date, the link to our topic, and the post formats
 
 This is the stripped down version. The full website and crew dashboard are on `main`.
@@ -19,15 +20,25 @@ In Portainer: Stacks, Add stack, Git Repository, this repo, with `refs/heads/str
 | `PUBLIC_URL` | The address people visit, like `https://senlog.example.com` |
 | `OWNER_KEY` | The manager password, 20 characters or more. Changing it signs everybody out |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional. Turns on driver sign-in |
+| `DISCORD_BOT_TOKEN` | Optional. The bot that posts vehicle requests |
+| `OWNER_DISCORD_ID` | Your Discord user ID. Only that account can open Settings. Until it's set, the key can |
 
 It listens on `127.0.0.1:1139`, so point the web server at that. The web server must pass on the visitor's address in `X-Forwarded-For`, or everybody shares the limit on wrong passwords. Apache does this by itself.
 
 ## Driver sign-in
 
-1. Make an app in the [Discord developer portal](https://discord.com/developers/applications). Under OAuth2, add `<PUBLIC_URL>/auth/callback` as a redirect, and copy the client ID and secret into the two variables. It doesn't need a bot.
+1. Make an app in the [Discord developer portal](https://discord.com/developers/applications). Under OAuth2, add `<PUBLIC_URL>/auth/callback` as a redirect, and copy the client ID and secret into the two variables. 
 2. Have a driver sign in. They show up on the Drivers page, where you pick their character. You can also paste their Discord user ID in yourself.
 
 A driver sees only the tows of characters linked to them, and can't change one unless it's been sent back. Unlinking them shuts them out right away.
+
+## The bot
+
+1. In the same Discord app, open Bot, reset the token and set it as `DISCORD_BOT_TOKEN`. It doesn't need any of the privileged intents.
+2. In Settings, use **Add the bot to your server**.
+3. Paste the channel's link or ID into Settings. The bot says hello there, so you know it works. In a private channel, give it View Channel, Send Messages and Embed Links first.
+
+It only posts, so it always shows as offline. Marking a request done updates its post.
 
 ## Good to know
 
