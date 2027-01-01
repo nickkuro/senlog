@@ -43,7 +43,7 @@ export const whyNot = (error: unknown): string => ({ 401: "The bot token is wron
 export const KINDS: Record<VehicleRequest["kind"], string> = { maintenance: "Maintenance", insurance: "Insurance", both: "Maintenance and insurance" };
 const safe = (text: string): string => text.replace(/[\\*_~`|[\]<>]/g, "\\$&");
 const card = (config: Config, request: VehicleRequest) => ({ embeds: [{
-  title: `${request.done ? "Done: " : ""}${KINDS[request.kind]} request`, url: `${config.publicUrl}/vehicles`, color: request.done ? 0x4caf6e : 0xffc81a, timestamp: request.created_at,
+  title: `${request.done ? "Done: " : ""}${KINDS[request.kind]} request`, url: `${config.publicUrl}/vehicles`, color: request.done ? 0x4caf6e : 0xfbe212, timestamp: request.created_at,
   fields: [
     { name: "Vehicle", value: safe(request.vehicle), inline: true },
     { name: "Plate", value: safe(request.plate) || "Not given", inline: true },

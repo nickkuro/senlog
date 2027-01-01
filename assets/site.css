@@ -6,7 +6,7 @@
 @font-face { font-family: "Public Sans"; font-weight: 100 900; src: url(/assets/public-sans-latin-wght-normal.woff2) format("woff2"); font-display: swap; }
 
 :root {
-  --yellow: #ffc81a; --black: #141414; --char: #2b2b2b; --white: #fff;
+  --yellow: #fbe212; --black: #141414; --char: #2b2b2b; --white: #fff;
   --slab: "Zilla Slab", Rockwell, "Roboto Slab", Georgia, serif;
   --sans: "Public Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --radius: 10px; --radius-sm: 6px;
@@ -14,8 +14,8 @@
   color-scheme: dark;
   --bg: #121212; --tint: #1b1b1a; --panel: #212120; --panel-2: #2c2c2a;
   --line: #474744; --text: #dededa; --heading: #fff; --muted: #a9a9a3;
-  --accent: #ffc81a; --accent-tint: rgba(255, 200, 26, .13); --ink: #5a5a55; --shadow: #000;
-  --ok: #92d8a6; --ok-bg: #1d3526; --warn: #ffd75e; --warn-bg: #3b3210; --bad: #f5a89c; --bad-bg: #45241f;
+  --accent: #fbe212; --accent-tint: rgba(251, 226, 18, .13); --ink: #5a5a55; --shadow: #000;
+  --ok: #92d8a6; --ok-bg: #1d3526; --warn: #fcec6b; --warn-bg: #38340f; --bad: #f5a89c; --bad-bg: #45241f;
   --grain: .2;
 }
 
