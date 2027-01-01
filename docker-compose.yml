@@ -10,9 +10,7 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in the stack environment}
-      OWNER_KEY: ${OWNER_KEY:-}
-      GTAW_CLIENT_ID: ${GTAW_CLIENT_ID:-}
-      GTAW_CLIENT_SECRET: ${GTAW_CLIENT_SECRET:-}
+      OWNER_KEY: ${OWNER_KEY:?set OWNER_KEY in the stack environment}
       HOST: 0.0.0.0
       PORT: 8080
       DATABASE_PATH: /app/data/senlog.sqlite

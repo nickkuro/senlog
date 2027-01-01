@@ -1,12 +1,3 @@
-import type { JobKind } from "./db.js";
-
-export const JOB_KINDS: Record<JobKind, string> = {
-  trucking: "Trucking",
-  towing: "Towing",
-  lssd: "LSSD tow",
-  air: "Air freight",
-};
-
 export interface TowRates { base: number; city: number; recovery: number; cap: number }
 
 /** What a contract tow bills: the base, plus any extras, held at the cap. */

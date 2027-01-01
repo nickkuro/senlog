@@ -1,9 +1,9 @@
-import { getSetting, type DB, type Job, type Member } from "./db.js";
+import { getSetting, type DB, type Driver, type Job } from "./db.js";
 import { money, type TowRates } from "./jobs.js";
 
 /**
- * Posts for the Sheriff's forum. Each one is a template an admin can edit, with
- * {{placeholders}} filled in from the roster, the settings and the job log.
+ * Posts for the Sheriff's forum. Each one is a template you can edit, with
+ * {{placeholders}} filled in from the drivers, the settings and the tow reports.
  */
 export interface Template { id: number; slug: string | null; name: string; body: string }
 
@@ -55,36 +55,12 @@ export const DEFAULT_TEMPLATES: { slug: string; name: string; body: string }[] =
 [b]Total Calls:[/b] {{call_count}}
 [b]Total Due:[/b] {{total}}
 [/divbox]` },
-  { slug: "bid", name: "Tender bid", body: `[divbox=white][lssdheader][/lssdheader]
-[hr][/hr]
-[b]Company Name:[/b] {{company}}
-[b]Company Address:[/b] {{address}}
-[b]Company Owner:[/b] {{owner_short}}
-[b]Company Manager(s):[/b]
-[list]
-{{managers}}
-[/list]
-[b]Company Registration:[/b] {{company}}, Business Number {{registration}}
-[b]List of Employees:[/b]
-[list]
-{{employee_names}}
-[/list]
-[b]Number of Truck(s) Available:[/b] {{trucks}}
-[b]Service Cost:[/b] {{base_rate}} base rate per call out
-[b]Additional Fees:[/b]
-[list]
-{{fees}}
-[/list]
-[b]Employee Agreement[/b]
-I, {{owner_name}}, agree to the [url=https://lssd.gta.world/viewtopic.php?t=16482]conditions[/url] laid out in the tender and understand that this contract is at an as-needed basis and at the pleasure of the Sheriff of Los Santos County and the Los Santos County Sheriff's Department. I understand that I am not entitled to financial remuneration upon the termination of this contract barring services completed to the expectations and requirements of the Sheriff's Department and it may be terminated for any reason at any time. I understand I will be notified of this termination immediately and that I will only receive compensation for services completed to the exact specifications of the agreement in the tender contract.
-[/divbox]` },
 ];
 
-/** What each placeholder means, for the page where templates are edited. */
+/** What each placeholder means, for the place where templates are edited. */
 export const PLACEHOLDERS: Record<string, string> = {
-  company: "Senora Logistics", address: "Company address", registration: "Business number", owner: "Owner with phone, email and forum account", owner_short: "Owner with phone", owner_name: "Owner's name",
-  employees: "Tow crew with contact details, as list items", employee_names: "Tow crew names, as list items", managers: "Managers, as list items", trucks: "Tow trucks available",
-  contract_start: "Contract start date", months: "Calls and billing each month, as list items", base_rate: "Base rate", fees: "Extra fees and the cap, as list items",
+  company: "Senora Logistics", owner: "Owner with phone, email and forum account", employees: "Everybody else on the tow crew, as list items",
+  contract_start: "Contract start date", months: "Calls and billing each month, as list items",
   period: "Billing dates picked", calls: "Calls in that period, as list items", call_count: "How many calls", total: "What they come to",
   driver: "Who did the call", vehicle: "Vehicle towed", date: "Date of the call", service: "What was done", location: "Where", extras: "Why it cost extra", bill: "What it bills", deputy: "Deputy who called it in",
 };
@@ -124,27 +100,19 @@ export function fill(db: DB, body: string, rates: TowRates, options: { job?: Job
     if (!text) missing.add(what);
     return text || stand;
   };
-  const crew = db.prepare("SELECT * FROM members WHERE sd_role <> '' AND left_at IS NULL ORDER BY rank DESC, name").all() as Member[];
+  const crew = db.prepare("SELECT * FROM members WHERE sd_role <> '' AND left_at IS NULL ORDER BY name").all() as Driver[];
   const owner = crew.find((member) => member.sd_role === "owner");
-  const contact = (member: Member): string =>
+  const contact = (member: Driver): string =>
     `${plain(member.name)} - ${need(member.phone, "PHONE", `${member.name}'s phone`)} - ${need(member.email, "EMAIL", `${member.name}'s email`)} [ooc]${need(member.forum, "FORUM ACCOUNT", `${member.name}'s forum account`)}[/ooc]`;
   const calls = db.prepare("SELECT jobs.*, members.name member_name FROM jobs LEFT JOIN members ON members.id = jobs.member_id WHERE kind = 'lssd' ORDER BY day, jobs.id").all() as Job[];
   const { job, period } = options;
   const billed = period ? calls.filter((call) => call.day >= period.from && call.day <= period.to) : [];
   const setting = (key: Parameters<typeof getSetting>[1]) => getSetting(db, key);
-  const noOwner = "who owns the company on the SD paperwork";
 
   const values: Record<string, () => string> = {
     company: () => "Senora Logistics",
-    address: () => need(setting("address"), "ADDRESS", "the company address"),
-    registration: () => need(setting("registration"), "NUMBER", "the business number"),
-    owner: () => (owner ? contact(owner) : need("", "OWNER", noOwner)),
-    owner_name: () => need(owner?.name, "OWNER", noOwner),
-    owner_short: () => (owner ? `${plain(owner.name)} - Ph; ${need(owner.phone, "PHONE", `${owner.name}'s phone`)}` : need("", "OWNER", noOwner)),
+    owner: () => (owner ? contact(owner) : need("", "OWNER", "who the registered owner is")),
     employees: () => items(crew.filter((member) => member.sd_role !== "owner").map(contact)),
-    employee_names: () => items(crew.map((member) => plain(member.name))),
-    managers: () => items(crew.filter((member) => member.sd_role === "manager").map((member) => `${plain(member.name)} - Ph; ${need(member.phone, "PHONE", `${member.name}'s phone`)}`)),
-    trucks: () => need(setting("tow_trucks"), "NUMBER", "how many tow trucks we have"),
     contract_start: () => { const start = setting("contract_start"); return start ? forumDate(start) : need("", "DD/MM/YYYY", "the contract start date"); },
     months: () => {
       const start = [setting("contract_start"), calls[0]?.day ?? ""].filter(Boolean).sort()[0] ?? options.today;
@@ -153,12 +121,6 @@ export function fill(db: DB, body: string, rates: TowRates, options: { job?: Job
         return `${month.slice(5)}/${month.slice(0, 4)} - ${those.length} Service ${those.length === 1 ? "Call" : "Calls"} - ${money(those.reduce((sum, call) => sum + call.amount, 0))}`;
       }));
     },
-    base_rate: () => money(rates.base),
-    fees: () => items([
-      rates.city ? `City Callout (pickup or drop-off inside Los Santos city limits): ${money(rates.city)}` : "",
-      rates.recovery ? `Off-road, ditch or water recovery that needs winching: ${money(rates.recovery)}` : "",
-      rates.cap && (rates.city || rates.recovery) ? `No call out will go over ${money(rates.cap)} total.` : "",
-    ].filter(Boolean)),
     period: () => (period ? `${forumDate(period.from)} to ${forumDate(period.to)}` : "DATES"),
     calls: () => items(billed.map((call) => `${forumDate(call.day)} - ${plain(call.member_name)} - ${plain(call.detail)} - ${place(call)} - ${money(call.amount)}`)),
     call_count: () => String(billed.length),

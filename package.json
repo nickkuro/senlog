@@ -2,7 +2,7 @@
   "name": "senlog",
   "version": "1.0.0",
   "private": true,
-  "description": "Website and crew dashboard for Senora Logistics (GTA:W).",
+  "description": "Tow report dashboard for Senora Logistics (GTA:W).",
   "type": "module",
   "main": "dist/index.js",
   "engines": {
